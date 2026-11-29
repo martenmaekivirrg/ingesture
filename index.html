@@ -31,11 +31,18 @@
     </header>
 
     <section id="tab-ingest" class="pane ingest" role="tabpanel" aria-labelledby="tabbtn-ingest">
-    <label class="visually-hidden" for="text">Your thought</label>
-    <textarea id="text" class="thought" placeholder="What's on your mind?" autocomplete="off"></textarea>
+    <div class="greeting">
+      <p id="today" class="today"></p>
+      <h2 class="prompt">What's on your mind?</h2>
+    </div>
 
-    <label class="visually-hidden" for="hint">Where it belongs (optional)</label>
-    <input id="hint" class="hint" type="text" placeholder="Where it belongs, e.g. for Think Like a Stoic" autocomplete="off">
+    <div class="sheet">
+      <label class="visually-hidden" for="text">Your thought</label>
+      <textarea id="text" class="thought" placeholder="Type, dictate or share…" autocomplete="off"></textarea>
+
+      <label class="visually-hidden" for="hint">Where it belongs (optional)</label>
+      <input id="hint" class="hint" type="text" placeholder="Where it belongs (optional)" autocomplete="off">
+    </div>
 
     <section id="photo-panel" class="photo-panel" hidden aria-label="Photo">
       <img id="photo-preview" alt="Photo to send">
@@ -51,6 +58,7 @@
     <p id="status" class="status" role="status" aria-live="polite"></p>
     <p id="mic-note" class="mic-note" hidden>Dictation isn't available in this browser. Use the microphone on your keyboard.</p>
 
+    <div class="dock">
     <nav class="controls" aria-label="Capture">
       <label class="round-btn" for="photo" aria-label="Add photo">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
@@ -66,6 +74,7 @@
       <label title="English"><input type="radio" name="dictation-lang" value="en-US" checked><span>EN</span></label>
       <label title="Estonian"><input type="radio" name="dictation-lang" value="et-EE"><span>ET</span></label>
     </fieldset>
+    </div>
     </section>
 
     <section id="tab-schedule" class="pane schedule" role="tabpanel" aria-labelledby="tabbtn-schedule" hidden>
@@ -91,7 +100,7 @@
 
       <div class="request">
         <label class="visually-hidden" for="schedule-text">Request for the schedule</label>
-        <textarea id="schedule-text" class="request-text" rows="1" placeholder="What do you want to do? Fix the schedule…" autocomplete="off"></textarea>
+        <textarea id="schedule-text" class="request-text" rows="1" placeholder="Plan or change something…" autocomplete="off"></textarea>
         <button id="schedule-mic" class="mic small" type="button" aria-pressed="false" aria-label="Start dictation">
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
         </button>

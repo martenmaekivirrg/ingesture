@@ -66,12 +66,25 @@ function splitItem(item) {
 // ---------- tab bar ----------
 
 /** Wires the [role=tab] buttons. onChange(name) runs on every switch (and once for `initial`). */
+/**
+ * Which tab a finished touch swipe opens, or null. dx/dy: how far the finger moved (px).
+ * It has to be a long, mostly sideways move towards the other tab, so scrolling never switches.
+ */
+export function swipeTarget({ dx, dy, current }) {
+  if (Math.abs(dx) < 60 || Math.abs(dx) <= 2 * Math.abs(dy)) return null;
+  if (dx < 0 && current === 'ingest') return 'schedule';
+  if (dx > 0 && current === 'schedule') return 'ingest';
+  return null;
+}
+
 export function createTabs({ root = document, initial, onChange }) {
   const buttons = [...root.querySelectorAll('[role="tab"][data-tab]')];
+  const tablist = buttons[0]?.closest('[role="tablist"]');
   let current = null;
 
   function select(name, { remember = true } = {}) {
     if (!TABS.includes(name)) name = 'ingest';
+    if (tablist) tablist.dataset.active = name; // moves the slider's thumb (app.css)
     for (const b of buttons) {
       const on = b.dataset.tab === name;
       b.setAttribute('aria-selected', String(on));
@@ -94,6 +107,21 @@ export function createTabs({ root = document, initial, onChange }) {
       select(next.dataset.tab);
     });
   }
+
+  // Swipe sideways to switch: touch only, and never from a text field (that moves the caret).
+  const surface = root.querySelector?.('.app') ?? root.body ?? root;
+  let start = null;
+  surface.addEventListener('pointerdown', (e) => {
+    start = e.pointerType === 'touch' && e.isPrimary && !e.target.closest?.('textarea, input, [contenteditable]')
+      ? { x: e.clientX, y: e.clientY, id: e.pointerId } : null;
+  });
+  surface.addEventListener('pointercancel', () => { start = null; });
+  surface.addEventListener('pointerup', (e) => {
+    if (!start || e.pointerId !== start.id) return;
+    const target = swipeTarget({ dx: e.clientX - start.x, dy: e.clientY - start.y, current });
+    start = null;
+    if (target) select(target);
+  });
 
   return {
     select,

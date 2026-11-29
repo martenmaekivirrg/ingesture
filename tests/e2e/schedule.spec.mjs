@@ -200,6 +200,49 @@ test('sha conflict re-applies ticks and reports missing items', async ({ page })
   await expect(page.locator('#schedule-items li')).toHaveCount(2);
 });
 
+// A touch swipe as the phone sends it: pointerdown, then pointerup further along.
+async function swipe(page, selector, dx) {
+  await page.locator(selector).evaluate((node, dx) => {
+    const r = node.getBoundingClientRect();
+    const x = r.left + r.width / 2;
+    const y = r.top + Math.min(r.height / 2, 80);
+    const opts = { bubbles: true, pointerType: 'touch', isPrimary: true, pointerId: 7 };
+    node.dispatchEvent(new PointerEvent('pointerdown', { ...opts, clientX: x, clientY: y }));
+    node.dispatchEvent(new PointerEvent('pointerup', { ...opts, clientX: x + dx, clientY: y + 5 }));
+  }, dx);
+}
+
+test('the slider follows the active tab', async ({ page }) => {
+  await mockRepo(page, { [DAY]: { text: FIXTURE, sha: 'sha-1' } });
+  await page.goto('/?tab=ingest');
+  await expect(page.locator('.tabs')).toHaveAttribute('data-active', 'ingest');
+  await page.getByRole('tab', { name: 'Schedule' }).click();
+  await expect(page.locator('.tabs')).toHaveAttribute('data-active', 'schedule');
+});
+
+test('swiping left on Ingest opens Schedule, swiping right goes back', async ({ page }) => {
+  await mockRepo(page, { [DAY]: { text: FIXTURE, sha: 'sha-1' } });
+  await page.goto('/?tab=ingest');
+  await swipe(page, '#tab-ingest .dock', -150);
+  await expect(page.getByRole('tab', { name: 'Schedule' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#tab-schedule')).toBeVisible();
+  await swipe(page, '#day-body', 150);
+  await expect(page.getByRole('tab', { name: 'Ingest' })).toHaveAttribute('aria-selected', 'true');
+});
+
+test('a swipe that starts in the writing field does not switch tabs', async ({ page }) => {
+  await mockRepo(page, { [DAY]: { text: FIXTURE, sha: 'sha-1' } });
+  await page.goto('/?tab=ingest');
+  await swipe(page, '#text', -150);
+  await expect(page.getByRole('tab', { name: 'Ingest' })).toHaveAttribute('aria-selected', 'true');
+});
+
+test('the Ingest screen shows today\'s date', async ({ page }) => {
+  await mockRepo(page, { [DAY]: { text: FIXTURE, sha: 'sha-1' } });
+  await page.goto('/?tab=ingest');
+  await expect(page.locator('#today')).toHaveText('Saturday, 28 November');
+});
+
 test('?tab=schedule&view=checklist opens the Schedule tab', async ({ page }) => {
   await mockRepo(page, { [DAY]: { text: FIXTURE, sha: 'sha-1' } });
   await page.goto('/?tab=schedule&view=checklist');

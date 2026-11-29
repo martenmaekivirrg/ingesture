@@ -267,6 +267,17 @@ if (!Recognition) {
   $('dictation-lang').hidden = true;
 }
 
+// ---------- today's date, above the Ingest prompt ----------
+
+const dateParts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Tallinn', weekday: 'long', day: 'numeric', month: 'long' });
+function showToday() {
+  const p = Object.fromEntries(dateParts.formatToParts(new Date()).map(({ type, value }) => [type, value]));
+  $('today').textContent = `${p.weekday}, ${p.day} ${p.month}`; // "Saturday, 28 November"
+}
+showToday();
+// The app stays open for days on a phone: refresh the date when it comes back to the screen.
+document.addEventListener('visibilitychange', () => { if (!document.hidden) showToday(); });
+
 // ---------- tabs ----------
 
 const scheduleTab = createScheduleTab({

@@ -8,6 +8,8 @@
   --cobalt-ink: #FFFFFF;
   --moss: #3E6B3A;
   --alert: #A3352B;
+  --accent: #B5179C;
+  --accent-ink: #FFFFFF;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -21,12 +23,14 @@
     --cobalt-ink: #0E1420;
     --moss: #8DBB86;
     --alert: #F08A7E;
+    --accent: #E650CF;
+    --accent-ink: #1A0E1F;
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
   --paper: #16212A; --paper-raised: #1E2B35; --ink: #E3E9EC; --ink-soft: #94A4AE; --rule: #33434F;
-  --cobalt: #5B7BFF; --cobalt-ink: #0E1420; --moss: #8DBB86; --alert: #F08A7E; color-scheme: dark;
+  --cobalt: #5B7BFF; --cobalt-ink: #0E1420; --moss: #8DBB86; --alert: #F08A7E; --accent: #E650CF; --accent-ink: #1A0E1F; color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
@@ -48,28 +52,57 @@ body {
   max-width: 40rem;
   margin: 0 auto;
   padding: max(env(safe-area-inset-top), 0.75rem) 1rem max(env(safe-area-inset-bottom), 1rem);
+  /* The browser keeps vertical scrolling and zoom; a sideways swipe reaches the app (tab switch). */
+  touch-action: pan-y pinch-zoom;
 }
 
-.top { display: flex; align-items: center; gap: 0.75rem; }
-.queued { font-size: 0.85rem; color: var(--ink-soft); }
+.top { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 0.5rem; }
+.queued { grid-column: 1; justify-self: start; font-size: 0.85rem; color: var(--ink-soft); }
+.top .icon-btn { grid-column: 3; justify-self: end; margin-right: -0.5rem; }
 
-/* Two words, the active one underlined in cobalt. */
-.tabs { display: flex; gap: 1.5rem; flex: 1; }
+/* The slider: a track with both words and a magenta thumb that slides under the active one. */
+.tabs {
+  grid-column: 2; position: relative; display: grid; grid-template-columns: 1fr 1fr;
+  width: min(14rem, 62vw); padding: 0.25rem; border-radius: 999px;
+  background: var(--paper-raised); border: 1px solid var(--rule);
+}
+.tabs::before {
+  content: ""; position: absolute; top: 0.25rem; bottom: 0.25rem; left: 0.25rem; width: calc(50% - 0.25rem);
+  border-radius: 999px; background: var(--accent);
+  box-shadow: 0 0.35rem 1rem -0.35rem color-mix(in srgb, var(--accent) 80%, transparent);
+  transition: transform 280ms cubic-bezier(0.3, 0.7, 0.2, 1);
+}
+.tabs[data-active="schedule"]::before { transform: translateX(100%); }
 .tab {
-  position: relative; min-height: 2.75rem; padding: 0 0.1rem; border: 0; background: none;
-  color: var(--ink-soft); font: inherit; font-size: 1.05rem; letter-spacing: 0.01em; cursor: pointer;
+  position: relative; z-index: 1; min-height: 2.75rem; padding: 0 0.5rem; border: 0; border-radius: 999px; background: none;
+  color: var(--ink-soft); font: inherit; font-size: 1rem; letter-spacing: 0.01em; cursor: pointer;
+  transition: color 280ms ease;
 }
-.tab[aria-selected="true"] { color: var(--ink); font-weight: 500; }
-.tab[aria-selected="true"]::after {
-  content: ""; position: absolute; left: 0; right: 0; bottom: 0.3rem; height: 2px; border-radius: 1px; background: var(--cobalt);
+.tab[aria-selected="true"] { color: var(--accent-ink); font-weight: 650; }
+.tab:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .tabs::before, .tab { transition: none; }
 }
-.tab:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 2px; border-radius: 0.25rem; }
 
 .pane { min-height: 0; }
 .pane[hidden] { display: none; }
-.ingest { display: grid; grid-template-rows: 1fr auto auto auto auto auto auto; gap: 0.75rem; }
+.ingest { display: flex; flex-direction: column; gap: 0.75rem; }
+
+.greeting { padding: 0.9rem 0.15rem 0; }
+.today { margin: 0; color: var(--ink-soft); font-size: 0.95rem; letter-spacing: 0.01em; }
+.prompt { margin: 0.1rem 0 0; font-size: 1.9rem; line-height: 1.15; font-weight: 650; letter-spacing: -0.012em; }
+
+/* The writing surface: one raised sheet holding the thought and where it belongs. */
+.sheet {
+  flex: 1; min-height: 8rem; display: flex; flex-direction: column;
+  padding: 0.9rem 1.1rem 0.25rem; border: 1px solid var(--rule); border-radius: 1.25rem;
+  background: var(--paper-raised);
+  transition: border-color 160ms ease;
+}
+.sheet:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, var(--rule)); }
 
 .thought {
+  flex: 1;
   width: 100%;
   min-height: 0;
   resize: none;
@@ -77,7 +110,7 @@ body {
   background: transparent;
   color: var(--ink);
   font: inherit;
-  font-size: 1.35rem;
+  font-size: 1.25rem;
   line-height: 1.45;
   font-optical-sizing: auto;
   padding: 0.25rem 0;
@@ -88,15 +121,15 @@ body {
 .hint {
   width: 100%;
   border: 0;
-  border-bottom: 1px solid var(--rule);
+  border-top: 1px solid var(--rule);
   background: transparent;
   color: var(--ink);
   font: inherit;
   font-size: 0.95rem;
-  padding: 0.5rem 0;
+  padding: 0.75rem 0;
 }
 .hint::placeholder { color: var(--ink-soft); }
-.hint:focus-visible { outline: none; border-bottom-color: var(--cobalt); }
+.hint:focus-visible { outline: none; }
 
 .photo-panel { display: grid; grid-template-columns: 4.5rem 1fr; gap: 0.25rem 0.75rem; align-items: center; }
 .photo-panel[hidden] { display: none; }
@@ -110,14 +143,21 @@ body {
 }
 .chips input:checked + span { border-color: var(--ink); color: var(--ink); background: var(--paper-raised); }
 .chips input:focus-visible + span { outline: 2px solid var(--cobalt); outline-offset: 2px; }
-.dictation-lang { justify-content: center; padding-top: 0.75rem; }
+.dictation-lang { justify-content: center; padding-top: 0.6rem; }
+.dictation-lang span { padding: 0.2rem 0.7rem; font-size: 0.8rem; }
+
+/* The bottom bar: camera · mic · send, with the dictation language under the mic. */
+.dock {
+  padding: 0.85rem 1rem 0.7rem; border: 1px solid var(--rule); border-radius: 1.75rem;
+  background: var(--paper-raised);
+}
 
 .status { min-height: 1.5em; margin: 0; font-size: 0.95rem; color: var(--ink-soft); }
 .status.ok { color: var(--moss); }
 .status.error { color: var(--alert); }
 .mic-note { margin: 0; font-size: 0.85rem; color: var(--ink-soft); }
 
-.controls { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; justify-items: center; padding-top: 0.25rem; }
+.controls { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; justify-items: center; }
 
 .round-btn, .icon-btn {
   display: grid; place-items: center; width: 3.5rem; height: 3.5rem; border-radius: 50%;
@@ -132,16 +172,16 @@ body {
 /* The one bold element. */
 .mic {
   position: relative;
-  width: 5.5rem; height: 5.5rem; border-radius: 50%;
-  border: 0; background: var(--cobalt); color: var(--cobalt-ink); cursor: pointer;
+  width: 5rem; height: 5rem; border-radius: 50%;
+  border: 0; background: var(--accent); color: var(--accent-ink); cursor: pointer;
   display: grid; place-items: center;
-  box-shadow: 0 0.6rem 1.6rem -0.6rem color-mix(in srgb, var(--cobalt) 70%, transparent);
+  box-shadow: 0 0.6rem 1.6rem -0.6rem color-mix(in srgb, var(--accent) 75%, transparent);
 }
 .mic svg { width: 2.2rem; height: 2.2rem; stroke-width: 1.8; }
 .mic:focus-visible { outline: 3px solid var(--ink); outline-offset: 4px; }
 .mic[aria-pressed="true"]::after {
   content: ""; position: absolute; inset: -0.5rem; border-radius: 50%;
-  border: 2px solid var(--cobalt); animation: breathe 1.6s ease-in-out infinite;
+  border: 2px solid var(--accent); animation: breathe 1.6s ease-in-out infinite;
 }
 @keyframes breathe {
   0%, 100% { transform: scale(0.94); opacity: 0.9; }
@@ -183,7 +223,7 @@ body {
 
 .day-nav { display: grid; grid-template-columns: auto 1fr auto; align-items: center; margin: 0 -0.5rem; }
 .day-label {
-  margin: 0; text-align: center; font-size: 1.2rem; font-weight: 500; letter-spacing: 0.01em;
+  margin: 0; text-align: center; font-size: 1.45rem; font-weight: 650; letter-spacing: -0.005em;
   font-variant-numeric: lining-nums tabular-nums;
 }
 
@@ -232,8 +272,8 @@ body {
 .item[data-state="skipped"] .title {
   color: var(--ink-soft); text-decoration: line-through; text-decoration-thickness: 1px; text-decoration-color: var(--ink-soft);
 }
-/* Unsaved change: a cobalt dot beside the ring. */
-.item[data-unsaved="true"] .tick input { box-shadow: 0.55rem -0.55rem 0 -0.38rem var(--cobalt); }
+/* Unsaved change: an accent dot beside the ring. */
+.item[data-unsaved="true"] .tick input { box-shadow: 0.55rem -0.55rem 0 -0.38rem var(--accent); }
 
 .skip {
   min-height: 2.75rem; min-width: 3.25rem; margin-top: 0.25rem; padding: 0 0.6rem; border: 0; border-radius: 999px;
@@ -250,25 +290,31 @@ body {
 .reason::placeholder { color: var(--ink-soft); }
 .reason:focus-visible { outline: none; border-bottom-color: var(--cobalt); }
 
-.request { display: grid; grid-template-columns: 1fr auto auto; gap: 0.5rem; align-items: end; }
+.request {
+  display: grid; grid-template-columns: 1fr auto auto; gap: 0.4rem; align-items: end;
+  padding: 0.4rem; border: 1px solid var(--rule); border-radius: 1.75rem; background: var(--paper-raised);
+  transition: border-color 160ms ease;
+}
+.request:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, var(--rule)); }
 .request-text {
   width: 100%; min-height: 3.25rem; max-height: 8rem; field-sizing: content; resize: none;
-  padding: 0.75rem 1rem; border: 1px solid var(--rule); border-radius: 1.6rem;
-  background: var(--paper-raised); color: var(--ink); font: inherit; font-size: 1rem; line-height: 1.45;
+  padding: 0.75rem 0.75rem; border: 0; border-radius: 1.4rem;
+  background: transparent; color: var(--ink); font: inherit; font-size: 1rem; line-height: 1.45;
 }
 .request-text::placeholder { color: var(--ink-soft); }
-.request-text:focus-visible { outline: none; border-color: var(--cobalt); }
+.request-text:focus-visible { outline: none; }
 .mic.small { width: 3.25rem; height: 3.25rem; box-shadow: none; }
 .mic.small svg { width: 1.45rem; height: 1.45rem; }
 .mic[hidden] { display: none; }
 .request .send { min-width: 4.5rem; height: 3.25rem; padding: 0 1rem; }
 
 .save-row { display: flex; align-items: center; gap: 0.75rem; padding-top: 0.25rem; }
+/* Quiet until something is ticked; then a filled button. */
 .save {
-  flex: 1; height: 3.25rem; border-radius: 999px; border: 1px solid var(--rule); background: transparent;
-  color: var(--ink); font: inherit; font-size: 1rem; font-weight: 500; cursor: pointer;
+  flex: 1; height: 3rem; border-radius: 999px; border: 1px dashed var(--rule); background: transparent;
+  color: var(--ink-soft); font: inherit; font-size: 0.95rem; font-weight: 500; cursor: pointer;
 }
-.save.pending { background: var(--moss); border-color: var(--moss); color: var(--paper); }
+.save.pending { height: 3.25rem; border: 1px solid var(--moss); background: var(--moss); color: var(--paper); font-size: 1rem; }
 .save:disabled { opacity: 0.6; cursor: default; }
 .save:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 3px; }
 .unsaved { flex: none; font-size: 0.85rem; color: var(--ink-soft); font-variant-numeric: lining-nums tabular-nums; }
