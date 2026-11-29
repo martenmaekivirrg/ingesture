@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { putFile, putUnique, commitMessage, gitBlobSha } from '../lib/github.mjs';
+import { putFile, putUnique, getFile, commitMessage, gitBlobSha } from '../lib/github.mjs';
 
 const ARGS = {
   owner: 'martenmaekivirrg', repo: 'm6nsa-vault', branch: 'main',
@@ -54,8 +54,18 @@ test('putFile maps 422 (file already exists) to a conflict', async () => {
   assert.deepEqual(await putFile(fakeFetch(422), ARGS), { ok: false, kind: 'conflict', status: 422 });
 });
 
-test('putFile maps 409 and 500 to other (stays queued, retried later)', async () => {
-  assert.deepEqual(await putFile(fakeFetch(409), ARGS), { ok: false, kind: 'other', status: 409 });
+test('putFile maps 409 to conflict with its status', async () => {
+  assert.deepEqual(await putFile(fakeFetch(409), ARGS), { ok: false, kind: 'conflict', status: 409 });
+});
+
+test('putUnique returns other on 409 without trying a suffix', async () => {
+  const f = fakeFetch(409);
+  assert.deepEqual(await putUnique(f, ARGS), { ok: false, kind: 'other', status: 409 });
+  assert.equal(puts(f).length, 1);
+  assert.equal(f.calls.length, 1);
+});
+
+test('putFile maps 500 to other (stays queued, retried later)', async () => {
   assert.deepEqual(await putFile(fakeFetch(500), ARGS), { ok: false, kind: 'other', status: 500 });
 });
 
@@ -110,4 +120,49 @@ test('the token never appears in a result', async () => {
 
 test('commitMessage names the capture stem', () => {
   assert.equal(commitMessage('2026-11-24-180509-voice'), 'ingesture: capture 2026-11-24-180509-voice');
+});
+
+test('commitMessage defaults to capture and accepts a kind', () => {
+  assert.equal(commitMessage('s'), 'ingesture: capture s');
+  assert.equal(commitMessage('s', 'schedule'), 'ingesture: schedule s');
+});
+
+test('getFile decodes UTF-8 content and returns sha', async () => {
+  const b64 = Buffer.from('Täna ✓\n').toString('base64');
+  const body = { content: b64.replace(/(.{8})/g, '$1\n'), sha: 'abc', encoding: 'base64' };
+  const f = fakeFetch({ status: 200, body });
+  const r = await getFile(f, { ...ARGS, path: 'schedule/days/2026-11-28.md' });
+  assert.deepEqual(r, { ok: true, text: 'Täna ✓\n', sha: 'abc' });
+  assert.equal(f.calls[0].url, 'https://api.github.com/repos/martenmaekivirrg/m6nsa-vault/contents/schedule/days/2026-11-28.md?ref=main');
+  assert.equal(f.calls[0].init.headers.Authorization, 'Bearer github_pat_SECRET123');
+});
+
+test('getFile bypasses the browser HTTP cache (GitHub sends max-age=60)', async () => {
+  const f = fakeFetch({ status: 200, body: { content: '', sha: 'abc' } });
+  await getFile(f, ARGS);
+  assert.equal(f.calls[0].init.cache, 'no-store');
+});
+
+test('getFile maps 404 to missing', async () => {
+  assert.deepEqual(await getFile(fakeFetch(404), ARGS), { ok: false, kind: 'missing', status: 404 });
+});
+
+test('getFile maps 401/403, offline and 500', async () => {
+  assert.equal((await getFile(fakeFetch(401), ARGS)).kind, 'auth');
+  assert.equal((await getFile(fakeFetch(403), ARGS)).kind, 'auth');
+  assert.equal((await getFile(fakeFetch(new TypeError('x')), ARGS)).kind, 'network');
+  assert.equal((await getFile(fakeFetch(500), ARGS)).kind, 'other');
+});
+
+test('putFile sends sha and maps 409 to conflict', async () => {
+  const f = fakeFetch(409);
+  const r = await putFile(f, { ...ARGS, sha: 'abc' });
+  assert.equal(f.calls[0].body.sha, 'abc');
+  assert.deepEqual(r, { ok: false, kind: 'conflict', status: 409 });
+});
+
+test('putFile omits sha when not given', async () => {
+  const f = fakeFetch(201);
+  await putFile(f, ARGS);
+  assert.equal('sha' in f.calls[0].body, false);
 });

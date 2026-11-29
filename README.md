@@ -6,6 +6,8 @@ A small installable web app for capturing a thought (dictated or typed), a photo
 - Every capture is saved on the device first (IndexedDB) and uploaded with the GitHub *Create or update file contents* API, so nothing is lost offline.
 - The GitHub token is a fine-grained token for one repository, typed in by the user and stored only in that browser.
 
+The **Schedule** tab plans your day: say or type what is on your mind, and a scheduled Claude run in the vault repository turns it into calendar events, tasks and an evening checklist. It needs that routine and your own Google OAuth client; it does nothing without them.
+
 ```
 npm test               # unit tests (Node 24)
 npx playwright test    # browser tests

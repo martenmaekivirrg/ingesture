@@ -88,3 +88,21 @@ test('items are sent oldest first', async () => {
   await flush(store, up, SETTINGS);
   assert.deepEqual(up.calls.map((c) => c.path), ['inbox/2026-11-24-180509-text.md', 'inbox/2026-11-24-180600-text.md']);
 });
+
+test('a schedule request is uploaded to schedule/inbox with the schedule commit kind', async () => {
+  const store = memoryStore();
+  await enqueue(store, { date: T1, source: 'schedule', text: 'No gym today' }, undefined, { folder: 'schedule/inbox', kind: 'schedule' });
+  const up = fakeUpload();
+  await flush(store, up, SETTINGS);
+  assert.equal(up.calls[0].path, 'schedule/inbox/2026-11-24-180509-schedule.md');
+  assert.equal(up.calls[0].message, 'ingesture: schedule 2026-11-24-180509-schedule');
+});
+
+test('old queued items without folder still go to inbox', async () => {
+  const store = memoryStore();
+  await store.add({ id: 'old-1', stem: '2026-11-24-180509-text', md: 'x', jpgB64: null, jpgDone: true, createdAt: T1.getTime() });
+  const up = fakeUpload();
+  await flush(store, up, SETTINGS);
+  assert.equal(up.calls[0].path, 'inbox/2026-11-24-180509-text.md');
+  assert.equal(up.calls[0].message, 'ingesture: capture 2026-11-24-180509-text');
+});

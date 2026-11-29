@@ -237,4 +237,19 @@ test.describe('with the service worker', () => {
     await expect(page.locator('h1')).toHaveText('Ingesture');
     await expect(page.locator('#mic, #mic-note')).not.toHaveCount(0);
   });
+
+  test('opening the privacy page does not replace the offline app', async ({ page, context }) => {
+    await page.goto('/');
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    await page.reload();
+    await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+    await page.goto('/privacy.html');
+    await expect(page.locator('h1')).toHaveText('Privacy');
+    await page.waitForTimeout(300); // the worker stores its copy after answering
+    await context.setOffline(true);
+    await page.goto('/');
+    await expect(page.locator('#tabbtn-ingest')).toBeVisible();
+    await page.goto('/privacy.html');
+    await expect(page.locator('h1')).toHaveText('Privacy');
+  });
 });

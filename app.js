@@ -1,5 +1,6 @@
 import { idbStore, enqueue, flush } from './lib/queue.mjs';
 import { putUnique } from './lib/github.mjs';
+import { createTabs, createScheduleTab, rememberedTab, COPY } from './schedule-tab.mjs';
 import { resizeToJpegB64 } from './lib/image.mjs';
 import { coalesce } from './lib/sender.mjs';
 import { createDictation } from './lib/dictation.mjs';
@@ -15,6 +16,9 @@ const el = {
   settings: $('settings'), settingsForm: $('settings-form'), openSettings: $('open-settings'), closeSettings: $('close-settings'),
   owner: $('owner'), repo: $('repo'), branch: $('branch'), token: $('token'),
 };
+
+// Read before takeShared() clears the address: tab, mic=1, view=checklist (app shortcuts).
+const params = new URLSearchParams(location.search);
 
 const store = idbStore();
 const state = { photo: null, usedMic: false, fromShare: false, url: '' };
@@ -52,14 +56,20 @@ el.settingsForm.addEventListener('submit', () => {
   };
   saveSettings(settings);
   setStatus('Settings saved.');
+  if (activeTab === 'schedule') scheduleTab.show(); // the day could not load without a token
   sendQueued();
 });
 
 // ---------- status ----------
 
-function setStatus(text, kind = '') {
-  el.status.textContent = text;
-  el.status.className = `status ${kind}`.trim();
+// Each tab has its own status line; shared messages go to the one on screen.
+let activeTab = 'ingest';
+const statusLines = { ingest: el.status, schedule: $('schedule-status') };
+
+function setStatus(text, kind = '', tab = activeTab) {
+  const line = statusLines[tab];
+  line.textContent = text;
+  line.className = `status ${kind}`.trim();
 }
 
 async function showQueued() {
@@ -75,8 +85,8 @@ function updateSendButton() {
 // ---------- sending ----------
 
 async function flushOnce() {
-  const pending = (await store.all()).length;
-  if (!pending) { await showQueued(); return; }
+  const before = await store.all();
+  if (!before.length) { await showQueued(); return; }
   if (!settings.token) {
     setStatus('Saved on this phone. Add your GitHub token in Settings to send it.', 'error');
     await showQueued();
@@ -86,13 +96,16 @@ async function flushOnce() {
   try {
     const upload = (args) => putUnique((u, i) => fetch(u, i), args);
     const r = await flush(store, upload, { ...settings, folder: 'inbox' });
+    const left = new Set((await store.all()).map((i) => i.id));
+    const sentKinds = new Set(before.filter((i) => !left.has(i.id)).map((i) => i.kind ?? 'capture'));
     if (r.authError) {
       setStatus('Token rejected – open Settings', 'error');
       openSettings();
     } else if (r.left > 0) {
       setStatus('Saved on this phone. It will send when you are online.');
     } else if (r.sent > 0) {
-      setStatus('✓ in inbox', 'ok');
+      const schedule = sentKinds.has('schedule') && (activeTab === 'schedule' || !sentKinds.has('capture'));
+      setStatus(schedule ? COPY.sent : '✓ in inbox', 'ok');
     }
   } finally {
     await showQueued();
@@ -110,8 +123,7 @@ function sourceOf() {
 }
 
 async function send() {
-  stopDictation();
-  dictation = null; // late words from that session must not refill the cleared form
+  ingestDictation.detach(); // late words from that session must not refill the cleared form
   el.send.disabled = true;
   try {
     const photoUse = document.querySelector('input[name="photo-use"]:checked')?.value;
@@ -173,12 +185,6 @@ el.removePhoto.addEventListener('click', clearPhoto);
 
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 const LANG_KEY = 'ingesture.dictationLang';
-let dictation = null;
-let baseText = '';
-
-function stopDictation() {
-  dictation?.stop();
-}
 
 function loadLang() {
   try { return localStorage.getItem(LANG_KEY) || 'en-US'; } catch { return 'en-US'; }
@@ -195,30 +201,36 @@ function chosenLang() {
   return document.querySelector('input[name="dictation-lang"]:checked')?.value || 'en-US';
 }
 
-if (!Recognition) {
-  el.mic.hidden = true;
-  el.micNote.hidden = false;
-  $('dictation-lang').hidden = true;
-} else {
-  el.mic.addEventListener('click', () => {
-    if (dictation?.active) { stopDictation(); return; }
-    baseText = el.text.value.trim() ? `${el.text.value.trim()} ` : '';
+/**
+ * Wires a mic button to a text field: dictated words are appended to what was typed.
+ * Without SpeechRecognition the button is hidden and start() only focuses the field.
+ * detach() stops and ignores words that still arrive from that session.
+ */
+function attachDictation({ button, field, onInput }) {
+  if (!Recognition) {
+    button.hidden = true;
+    return { start: () => field.focus(), stop() {}, detach() {} };
+  }
+  let dictation = null;
+
+  function start() {
+    if (dictation?.active) return;
+    const baseText = field.value.trim() ? `${field.value.trim()} ` : '';
     const d = createDictation({
       Recognition,
       lang: chosenLang(),
       silenceMs: 6000,
       onText: (spoken) => {
         if (dictation !== d) return; // detached by Send
-        el.text.value = baseText + spoken;
-        state.usedMic = true;
-        updateSendButton();
+        field.value = baseText + spoken;
+        onInput?.();
       },
       onListening: (on) => {
         if (dictation && dictation !== d) return; // a newer dictation owns the button
-        el.mic.setAttribute('aria-pressed', String(on));
-        el.mic.setAttribute('aria-label', on ? 'Stop dictation' : 'Start dictation');
+        button.setAttribute('aria-pressed', String(on));
+        button.setAttribute('aria-label', on ? 'Stop dictation' : 'Start dictation');
         if (on) setStatus('Listening… stops after 6 s of silence');
-        else if (el.status.textContent.startsWith('Listening')) setStatus('');
+        else if (statusLines[activeTab].textContent.startsWith('Listening')) setStatus('');
       },
       onError: (error) => {
         if (error === 'not-allowed' || error === 'service-not-allowed') {
@@ -232,8 +244,57 @@ if (!Recognition) {
     });
     dictation = d;
     d.start();
+  }
+
+  button.addEventListener('click', () => {
+    if (dictation?.active) dictation.stop();
+    else start();
   });
+  return {
+    start,
+    stop: () => dictation?.stop(),
+    detach() { dictation?.stop(); dictation = null; },
+  };
 }
+
+const ingestDictation = attachDictation({
+  button: el.mic,
+  field: el.text,
+  onInput: () => { state.usedMic = true; updateSendButton(); },
+});
+if (!Recognition) {
+  el.micNote.hidden = false;
+  $('dictation-lang').hidden = true;
+}
+
+// ---------- tabs ----------
+
+const scheduleTab = createScheduleTab({
+  root: $('tab-schedule'),
+  getSettings: () => settings,
+  fetchFn: (u, i) => fetch(u, i),
+  setStatus: (text, kind) => setStatus(text, kind, 'schedule'),
+  attachDictation,
+  // usedMic is part of the interface; the request file's source is always "schedule".
+  async enqueueRequest(text) {
+    await enqueue(store, { date: new Date(), source: 'schedule', text }, undefined, { folder: 'schedule/inbox', kind: 'schedule' });
+    setStatus('Sending…', '', 'schedule');
+    await sendQueued();
+  },
+});
+
+const tabs = createTabs({
+  initial: ['ingest', 'schedule'].includes(params.get('tab')) ? params.get('tab') : rememberedTab(),
+  onChange(name) {
+    activeTab = name;
+    if (name === 'schedule') {
+      ingestDictation.stop();
+      return scheduleTab.show();
+    }
+    scheduleTab.hide();
+    return undefined;
+  },
+});
 
 // ---------- shared from another app (filled in by sw.js) ----------
 
@@ -285,6 +346,14 @@ if ('serviceWorker' in navigator) {
 }
 
 (async () => {
+  if (params.has('tab') || params.has('mic') || params.has('view')) {
+    history.replaceState(null, '', location.pathname); // a reload must not restart the mic
+  }
+  if (tabs.current === 'schedule') {
+    if (params.get('mic') === '1') scheduleTab.startMic();
+    await tabs.ready;
+    if (params.get('view') === 'checklist') scheduleTab.focusSave();
+  }
   await takeShared();
   updateSendButton();
   if (!settings.token && !el.settings.open) openSettings();

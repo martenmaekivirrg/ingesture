@@ -1,7 +1,7 @@
 {
   "name": "Ingesture",
   "short_name": "Ingesture",
-  "description": "Capture a thought, photo or link into your Obsidian inbox.",
+  "description": "Capture thoughts into Obsidian and plan your day.",
   "id": "./",
   "start_url": "./",
   "scope": "./",
@@ -12,6 +12,11 @@
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
     { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Schedule: say something", "url": "./?tab=schedule&mic=1", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" }] },
+    { "name": "Tonight's checklist", "url": "./?tab=schedule&view=checklist", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" }] },
+    { "name": "Ingest", "url": "./?tab=ingest", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" }] }
   ],
   "share_target": {
     "action": "./share",

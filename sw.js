@@ -1,10 +1,11 @@
 // Ingesture service worker: offline app shell + Android share target.
 // Docs: MDN share_target ("Receiving share data using POST"), checked 2026-11-24 via Context7.
 
-const CACHE = 'ingesture-v1';
+const CACHE = 'ingesture-v3';
 const SHELL = [
   './', './index.html', './app.css', './app.js', './manifest.webmanifest',
   './lib/capture.mjs', './lib/github.mjs', './lib/queue.mjs', './lib/image.mjs', './lib/sender.mjs', './lib/dictation.mjs',
+  './lib/schedule.mjs', './schedule-tab.mjs',
   './icons/icon-192.png', './icons/icon-512.png',
 ];
 
@@ -64,8 +65,11 @@ self.addEventListener('fetch', (event) => {
   // The app's own files: network first, so a new version arrives as soon as it is
   // published; the cache is only the offline fallback. No version bump needed.
   if (url.origin === self.location.origin) {
-    const isPage = event.request.mode === 'navigate';
-    const key = isPage ? './index.html' : event.request;
+    // Opening the app (any ?tab=… link) is stored as index.html; other pages, such as
+    // privacy.html, under their own address, so they never replace the offline app.
+    const scope = new URL(self.registration.scope).pathname;
+    const isApp = event.request.mode === 'navigate' && (url.pathname === scope || url.pathname === `${scope}index.html`);
+    const key = isApp ? './index.html' : event.request;
     event.respondWith(
       fetch(event.request)
         .then((res) => {
