@@ -452,3 +452,101 @@ test('the request list keeps refreshing after a failed check while a request wai
   await expect(page.locator('#request-list li').first()).toHaveAttribute('data-state', 'handled');
   await expect(page.locator('#request-list li').first()).toContainText('Gym skipped');
 });
+
+// ---------- week view (stage 3) ----------
+const PLAN_PATH = 'schedule/weeks/2026-W50-plan.md';
+const PLAN = readFileSync(new URL('../../fixtures/schedule/2026-W50-plan.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+const MON = 'schedule/2026/12-Dec/2026-12-07.md';
+const SAT = 'schedule/2026/12-Dec/2026-12-12.md';
+const MON_FILE = '---\ndate: 2026-12-07\nrevision: 2\n---\n- [x] 07:15–07:35 Breakfast %%id:e1 routine:meal-prep%%\n- [-] 16:00–17:30 Gym – Legs %%id:e2 routine:gym split:Legs skip:"ill"%%\n';
+const SAT_FILE = '---\ndate: 2026-12-12\nrevision: 1\n---\n- [ ] 14:00–15:00 Long run %%id:e1 routine:running-cardio%%\n- [ ] 20:00–23:59 Party (until 02:00) %%id:e2%%\n';
+const weekFiles = (extra = {}) => ({
+  [PLAN_PATH]: { text: PLAN, sha: 'sha-p' },
+  [MON]: { text: MON_FILE, sha: 'sha-m' },
+  [SAT]: { text: SAT_FILE, sha: 'sha-s' },
+  ...extra,
+});
+const card = (page, d) => page.locator(`.week-day[data-day="${d}"]`);
+
+test.describe('week view', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.clock.setFixedTime('2026-12-12T10:00:00Z'); // Sat 12:00 in Tallinn
+  });
+
+  test('shows 7 days from the day files and the plan', async ({ page }) => {
+    await mockRepo(page, weekFiles());
+    await openSchedule(page);
+    await page.locator('#view-toggle').click();
+    await expect(page.locator('#day-label')).toHaveText('Week 50 · 7–13 Dec');
+    await expect(page.locator('#view-toggle')).toHaveText('Day');
+    await expect(page.locator('.week-day')).toHaveCount(7);
+    await expect(card(page, '2026-12-07')).toHaveAttribute('data-source', 'file');
+    await expect(card(page, '2026-12-07').locator('.week-item[data-state="skipped"]')).toHaveText(/Gym – Legs/);
+    await expect(card(page, '2026-12-12')).toHaveAttribute('data-today', 'true');
+    await expect(card(page, '2026-12-12')).toHaveAttribute('data-source', 'file');
+    await expect(card(page, '2026-12-13')).toHaveAttribute('data-source', 'plan');
+    await expect(card(page, '2026-12-13')).toContainText('Cambridge: reading feedback');
+    await expect(card(page, '2026-12-13')).toContainText('draft');
+    await expect(page.locator('#week-focus')).toContainText('Gym 5×');
+    await expect(page.locator('#schedule-items li')).toHaveCount(0);
+  });
+
+  test('a day with neither a file nor a plan section shows Not planned', async ({ page }) => {
+    await mockRepo(page, weekFiles());
+    await openSchedule(page);
+    await page.locator('#view-toggle').click();
+    await expect(card(page, '2026-12-10')).toHaveAttribute('data-source', 'none');
+    await expect(card(page, '2026-12-10')).toContainText('Not planned');
+    // Tuesday has no day file but a plan section: the draft shows even though it is past.
+    await expect(card(page, '2026-12-08')).toHaveAttribute('data-source', 'plan');
+  });
+
+  test('tapping a day opens it in the day view', async ({ page }) => {
+    await mockRepo(page, weekFiles());
+    await openSchedule(page);
+    await page.locator('#view-toggle').click();
+    await card(page, '2026-12-07').click();
+    await expect(page.locator('#day-label')).toHaveText('Mon 7.12');
+    await expect(page.locator('#week-days')).toBeHidden();
+    await expect(page.locator('#view-toggle')).toHaveText('Week');
+    await expect(row(page, 'e2')).toHaveAttribute('data-state', 'skipped');
+  });
+
+  test('the arrows move by a week', async ({ page }) => {
+    const log = await mockRepo(page, weekFiles());
+    await openSchedule(page);
+    await page.locator('#view-toggle').click();
+    await page.locator('#day-next').click();
+    await expect(page.locator('#day-label')).toHaveText('Week 51 · 14–20 Dec');
+    expect(log.gets).toContain('schedule/weeks/2026-W51-plan.md');
+    await page.locator('#day-prev').click();
+    await page.locator('#day-prev').click();
+    await expect(page.locator('#day-label')).toHaveText('Week 49 · 30 Nov–6 Dec');
+  });
+
+  test('a draft day is read only and saves nothing', async ({ page }) => {
+    const log = await mockRepo(page, weekFiles());
+    await openSchedule(page);
+    await page.locator('#view-toggle').click();
+    await card(page, '2026-12-13').click();
+    await expect(page.locator('#day-label')).toHaveText('Tomorrow · Sun 13.12');
+    await expect(page.locator('#day-draft')).toBeVisible();
+    await expect(page.locator('#schedule-items li')).toHaveCount(2);
+    await expect(page.locator('#schedule-items input[type="checkbox"]')).toHaveCount(0);
+    await expect(page.locator('#schedule-items .skip')).toHaveCount(0);
+    await expect(page.locator('#day-empty')).toBeHidden();
+    await page.waitForTimeout(1500);
+    expect(log.puts).toEqual([]);
+  });
+
+  test('a missing plan file is not an error', async ({ page }) => {
+    const files = weekFiles();
+    delete files[PLAN_PATH];
+    await mockRepo(page, files);
+    await openSchedule(page);
+    await page.locator('#view-toggle').click();
+    await expect(card(page, '2026-12-07')).toHaveAttribute('data-source', 'file');
+    await expect(card(page, '2026-12-13')).toContainText('Not planned');
+    await expect(page.locator('#schedule-status')).toHaveText('');
+  });
+});

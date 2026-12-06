@@ -6,10 +6,12 @@ import { getFile, putFile, listDir } from './lib/github.mjs';
 import { utf8ToBase64 } from './lib/capture.mjs';
 import { parseDay, applyTicks, todayTallinn, addDays, dayPath, effectiveState, setEvening, cleanNote } from './lib/schedule.mjs';
 import { STEM_RE, parseLog, requestBody, recentRequests } from './lib/requests.mjs';
+import { isoWeek, weekDays, weekPlanPath, parseWeekPlan, daySource } from './lib/week.mjs';
 
 const TAB_KEY = 'ingesture.tab';
 const TABS = ['ingest', 'schedule'];
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 export const COPY = {
   empty: 'No schedule yet — it is made at 06:30.',
@@ -54,6 +56,15 @@ export function dayLabel(day, today) {
   if (day === today) return `Today · ${date}`;
   if (day === addDays(today, 1)) return `Tomorrow · ${date}`;
   return date;
+}
+
+/** `2026-W50` → `Week 50 · 7–13 Dec`; across months `Week 49 · 30 Nov–6 Dec`. */
+export function weekLabel(week) {
+  const days = weekDays(week);
+  const [, m1, d1] = days[0].split('-').map(Number);
+  const [, m2, d2] = days[6].split('-').map(Number);
+  const from = m1 === m2 ? `${d1}` : `${d1} ${MONTH_NAMES[m1 - 1]}`;
+  return `Week ${Number(week.slice(6))} · ${from}–${d2} ${MONTH_NAMES[m2 - 1]}`;
 }
 
 // "17:00–18:00 Essay writing" → time + title; "due 2026-12-05" reads as "due 5.12".
@@ -162,6 +173,7 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
     reqBox: q('#request-status'), reqList: q('#request-list'),
     evening: q('#evening'), eveningHeading: q('#evening-heading'), eveningNote: q('#evening-note'),
     energy: [...root.querySelectorAll('.energy[data-energy]')],
+    toggle: q('#view-toggle'), weekFocus: q('#week-focus'), weekDays: q('#week-days'), draft: q('#day-draft'),
   };
 
   let day = null;        // the day on screen
@@ -171,6 +183,17 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
   let saveTimer = null;
   // day → file text last seen (kept on screen when offline); null = no file; absent = not known yet.
   const loaded = new Map();
+  // week → week plan text; null = no plan file; absent = not known yet.
+  const plans = new Map();
+  let mode = 'day';      // 'day' or 'week'
+  let week = null;       // the week on screen in week mode
+  const planOf = (w) => { const t = plans.get(w); return t != null ? parseWeekPlan(t) : null; };
+  // The blocks of a draft day (from the week plan), or null when the day comes from its file.
+  function draftItems(d, today) {
+    const plan = planOf(isoWeek(d));
+    const src = daySource({ day: d, today, hasFile: loaded.get(d) != null, hasPlan: !!plan?.days[d] });
+    return src === 'plan' ? plan.days[d].map((it, i) => ({ ...it, id: `p${i + 1}`, state: 'open', section: 'schedule' })) : null;
+  }
 
   const ticksKey = (d) => `ingesture.ticks.${d}`;
   const loadTicks = (d) => readJson(ticksKey(d)) ?? {};
@@ -189,12 +212,33 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
     const date = new Date();
     const today = todayTallinn(date);
     const now = nowTallinn(date);
+    const inWeek = mode === 'week';
+    el.toggle.textContent = inWeek ? 'Day' : 'Week';
+    el.toggle.setAttribute('aria-pressed', String(inWeek));
+    el.prev.setAttribute('aria-label', inWeek ? 'Previous week' : 'Previous day');
+    el.next.setAttribute('aria-label', inWeek ? 'Next week' : 'Next day');
+    el.weekDays.hidden = !inWeek;
+    el.items.replaceChildren();
+    el.goals.replaceChildren();
+    if (inWeek) {
+      el.label.textContent = weekLabel(week);
+      for (const e of [el.empty, el.goalsHeading, el.notes, el.evening, el.draft]) e.hidden = true;
+      drawWeek(today, now);
+      return;
+    }
+    el.weekFocus.hidden = true;
     el.label.textContent = dayLabel(day, today);
+    const draft = draftItems(day, today);
+    el.draft.hidden = !draft;
+    if (draft) {
+      // A draft from the week plan: read only, nothing here can be ticked or saved.
+      for (const item of draft) el.items.append(row(item, undefined, today, now, { draft: true }));
+      for (const e of [el.empty, el.goalsHeading, el.notes, el.evening]) e.hidden = true;
+      return;
+    }
     const text = loaded.get(day);
     const parsed = text != null ? parseDay(text) : null;
     const ticks = loadTicks(day);
-    el.items.replaceChildren();
-    el.goals.replaceChildren();
     const items = parsed?.items ?? [];
     for (const item of items.filter((i) => i.section !== 'goals')) {
       el.items.append(row(item, ticks[item.id], today, now));
@@ -205,6 +249,64 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
     el.notes.textContent = parsed?.notes ?? '';
     el.notes.hidden = !parsed?.notes;
     drawEvening(parsed, today, now);
+  }
+
+  // 7 rows, Monday to Sunday: the day file for today and earlier, the plan for later days.
+  function drawWeek(today, now) {
+    const plan = planOf(week);
+    el.weekFocus.textContent = plan?.focus ?? '';
+    el.weekFocus.hidden = !plan?.focus;
+    el.weekDays.replaceChildren(...weekDays(week).map((d) => {
+      const text = loaded.get(d);
+      const draft = draftItems(d, today);
+      const source = draft ? 'plan' : text != null ? 'file' : 'none';
+      const ticks = loadTicks(d);
+      const items = draft ?? (text != null ? parseDay(text).items.filter((i) => i.section !== 'goals') : []);
+      const li = document.createElement('li');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'week-day';
+      btn.dataset.day = d;
+      btn.dataset.source = source;
+      btn.dataset.today = String(d === today);
+      const [wd, date] = shortDay(d).split(' ');
+      const head = document.createElement('span');
+      head.className = 'week-date';
+      const b = document.createElement('b');
+      b.textContent = wd;
+      const sp = document.createElement('span');
+      sp.textContent = date;
+      head.append(b, sp);
+      if (source === 'plan') { const em = document.createElement('em'); em.textContent = 'draft'; head.append(em); }
+      const list = document.createElement('ul');
+      list.className = 'week-items';
+      if (!items.length) {
+        const none = document.createElement('li');
+        none.className = 'week-none';
+        none.textContent = text === undefined && !draft && !plans.has(week) ? '' : 'Not planned';
+        list.append(none);
+      }
+      for (const item of items) {
+        const state = source === 'plan' ? 'open' : effectiveState({ ...item, state: ticks[item.id]?.state ?? item.state }, d, today, now);
+        const { title } = splitItem(item);
+        const it = document.createElement('li');
+        it.className = 'week-item';
+        it.dataset.state = state;
+        const t = document.createElement('span');
+        t.className = 'time';
+        t.textContent = item.start ?? '';
+        const n = document.createElement('span');
+        n.className = 'title';
+        n.textContent = title;
+        it.append(t, n);
+        list.append(it);
+      }
+      btn.append(head, list);
+      btn.setAttribute('aria-label', `${dayLabel(d, today)}${source === 'plan' ? ', draft' : ''}: ${items.length ? items.map((i) => splitItem(i).title).join(', ') : 'not planned'}`);
+      btn.addEventListener('click', () => { mode = 'day'; load(d).then(savePending); });
+      li.append(btn);
+      return li;
+    }));
   }
 
   // Today from 18:00, and yesterday (an entry made after midnight still counts for that day).
@@ -262,7 +364,7 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
     }
   }
 
-  function row(item, tick, today, now) {
+  function row(item, tick, today, now, { draft = false } = {}) {
     const fileState = tick?.state ?? item.state;
     const state = effectiveState({ ...item, state: fileState }, day, today, now);
     const reason = tick ? (tick.reason ?? '') : (item.reason ?? '');
@@ -288,7 +390,7 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
       else if (!ended) setTick(item, 'open');
       else { setTick(item, 'skipped'); focusReason(item.id); }
     });
-    label.append(box);
+    if (!draft) label.append(box);
     if (time) {
       const t = document.createElement('span');
       t.className = 'time';
@@ -300,7 +402,7 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
     name.textContent = title;
     label.append(name);
     li.append(label);
-    if (isGoal) return li;
+    if (isGoal || draft) return li;
 
     const skip = document.createElement('button');
     skip.type = 'button';
@@ -381,6 +483,42 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
       setStatus(COPY.offline);
     } else {
       setStatus(`Could not load the schedule (HTTP ${r.status}).`, 'error');
+    }
+    if (token !== loadToken) return;
+    if (d > todayTallinn(new Date()) || loaded.get(d) === null) await loadPlan(isoWeek(d));
+    if (token !== loadToken) return;
+    draw();
+  }
+
+  // A missing plan is normal (none written yet): it is remembered as null. Errors keep what we had.
+  async function loadPlan(w) {
+    const s = getSettings();
+    if (!s.token) return;
+    const r = await getFile(fetchFn, { ...s, path: weekPlanPath(w) });
+    if (r.ok) plans.set(w, r.text);
+    else if (r.kind === 'missing') plans.set(w, null);
+  }
+
+  // The plan and the day files the week needs, in parallel. Days seen before stay while it reloads.
+  async function loadWeek(w) {
+    mode = 'week';
+    week = w;
+    const token = ++loadToken;
+    draw();
+    const s = getSettings();
+    if (!s.token) { setStatus(COPY.noToken, 'error'); return; }
+    const today = todayTallinn(new Date());
+    const files = weekDays(w).filter((d) => d <= today || !planOf(w)?.days[d]);
+    const [, ...results] = await Promise.all([
+      loadPlan(w),
+      ...files.map((d) => getFile(fetchFn, { ...s, path: dayPath(d) }).then((r) => [d, r])),
+    ]);
+    if (token !== loadToken) return;
+    for (const [d, r] of results) {
+      if (r.ok) { loaded.set(d, r.text); dropStaleTicks(d, r.text); }
+      else if (r.kind === 'missing') loaded.set(d, null);
+      else if (r.kind === 'auth') setStatus(COPY.auth, 'error');
+      else if (r.kind === 'network') setStatus(COPY.offline);
     }
     draw();
   }
@@ -566,13 +704,19 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
   el.text.addEventListener('input', updateSend);
   el.send.addEventListener('click', send);
   // Changing day cancels the pending save timer, so whatever is still waiting is saved now.
-  el.prev.addEventListener('click', () => load(addDays(day, -1)).then(savePending));
-  el.next.addEventListener('click', () => load(addDays(day, 1)).then(savePending));
+  // In the week view the arrows move by a week.
+  el.prev.addEventListener('click', () => (mode === 'week' ? loadWeek(isoWeek(addDays(weekDays(week)[0], -7))) : load(addDays(day, -1))).then(savePending));
+  el.next.addEventListener('click', () => (mode === 'week' ? loadWeek(isoWeek(addDays(weekDays(week)[0], 7))) : load(addDays(day, 1))).then(savePending));
+  el.toggle.addEventListener('click', () => {
+    if (mode === 'week') { mode = 'day'; load(day).then(savePending); }
+    else loadWeek(isoWeek(day)).then(savePending);
+  });
 
   return {
     async show(d) {
       loadRequests();
-      await load(d ?? day ?? todayTallinn(new Date()));
+      if (mode === 'week' && !d) await loadWeek(week);
+      else { mode = 'day'; await load(d ?? day ?? todayTallinn(new Date())); }
       await savePending();
     },
     hide() {},

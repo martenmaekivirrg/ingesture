@@ -201,7 +201,38 @@ body {
 
 .schedule { display: grid; grid-template-rows: auto 1fr auto auto auto; gap: 0.5rem; }
 
-.day-nav { display: grid; grid-template-columns: auto 1fr auto; align-items: center; margin: 0 -0.5rem; }
+.day-nav { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; margin: 0 -0.5rem; }
+/* Day ↔ week: one quiet pill after the arrows; pressed while the week is on screen. */
+.view-toggle {
+  min-height: 2.25rem; padding: 0 0.9rem; margin-left: 0.25rem; border: 1px solid var(--rule); border-radius: 999px;
+  background: none; color: var(--ink); font: inherit; font-size: 0.9rem; cursor: pointer;
+}
+.view-toggle:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 2px; }
+
+/* ---------- Week view: 7 rows, date column left, the day's blocks right ---------- */
+.week-focus { margin: 0.75rem 0 0.25rem; color: var(--ink-soft); font-size: 0.9rem; line-height: 1.5; white-space: pre-line; }
+.week-focus[hidden], .week-days[hidden], .day-draft[hidden] { display: none; }
+.week-days { list-style: none; margin: 0; padding: 0; }
+.week-day {
+  display: grid; grid-template-columns: 3.25rem 1fr; gap: 0.75rem; width: 100%;
+  padding: 0.7rem 0.25rem 0.7rem 0.6rem; border: 0; border-bottom: 1px solid var(--rule); border-left: 3px solid transparent;
+  background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer;
+}
+.week-days li:last-child .week-day { border-bottom: 0; }
+.week-day[data-today="true"] { border-left-color: var(--cobalt); }
+.week-day:focus-visible { outline: 2px solid var(--cobalt); outline-offset: -2px; }
+.week-date { display: grid; align-content: start; line-height: 1.2; }
+.week-date b { font-weight: 650; font-size: 1rem; }
+.week-date span { color: var(--ink-soft); font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+.week-date em { font-style: normal; color: var(--ink-soft); font-size: 0.75rem; }
+.week-items { list-style: none; margin: 0; padding: 0; font-size: 0.92rem; line-height: 1.45; min-width: 0; }
+.week-item { display: grid; grid-template-columns: 3rem 1fr; gap: 0.4rem; }
+.week-item .time { color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.week-item .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.week-item[data-state="skipped"] .title { text-decoration: line-through; color: var(--ink-soft); }
+.week-day[data-source="plan"] .week-items { color: var(--ink-soft); }
+.week-none { color: var(--ink-soft); font-size: 0.92rem; }
+.day-draft { margin: 0.75rem 0 0.25rem; color: var(--ink-soft); font-size: 0.9rem; }
 .day-label {
   margin: 0; text-align: center; font-size: 1.45rem; font-weight: 650; letter-spacing: -0.005em;
   font-variant-numeric: lining-nums tabular-nums;

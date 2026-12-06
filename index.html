@@ -78,9 +78,13 @@
         <button id="day-next" class="icon-btn" type="button" aria-label="Next day">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 6 6 6-6 6"/></svg>
         </button>
+        <button id="view-toggle" class="view-toggle" type="button" aria-pressed="false">Week</button>
       </nav>
 
       <div id="day-body" class="day-body">
+        <p id="week-focus" class="week-focus" hidden></p>
+        <ul id="week-days" class="week-days" aria-label="Week" hidden></ul>
+        <p id="day-draft" class="day-draft" hidden>Draft from the week plan. Planned in full that morning.</p>
         <p id="day-empty" class="day-empty" hidden>No schedule yet — it is made at 06:30.</p>
         <ul id="schedule-items" class="items" aria-label="Schedule"></ul>
         <h3 id="goals-heading" class="goals-heading" hidden>Goals</h3>
