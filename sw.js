@@ -1,10 +1,10 @@
 // Ingesture service worker: offline app shell + Android share target.
 // Docs: MDN share_target ("Receiving share data using POST"), checked 2026-11-24 via Context7.
 
-const CACHE = 'ingesture-v3';
+const CACHE = 'ingesture-v5';
 const SHELL = [
   './', './index.html', './app.css', './app.js', './manifest.webmanifest',
-  './lib/capture.mjs', './lib/github.mjs', './lib/queue.mjs', './lib/image.mjs', './lib/sender.mjs', './lib/dictation.mjs',
+  './lib/capture.mjs', './lib/github.mjs', './lib/queue.mjs', './lib/image.mjs', './lib/sender.mjs',
   './lib/schedule.mjs', './schedule-tab.mjs',
   './icons/icon-192.png', './icons/icon-512.png',
 ];
@@ -47,12 +47,13 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method === 'POST' && url.origin === self.location.origin && url.pathname.endsWith('/share')) {
     event.respondWith((async () => {
       const form = await event.request.formData();
-      const image = form.get('image');
+      const images = form.getAll('image')
+        .filter((f) => f && typeof f === 'object' && f.size > 0 && String(f.type).startsWith('image/'));
       await saveShared({
         title: String(form.get('title') || ''),
         text: String(form.get('text') || ''),
         url: String(form.get('url') || ''),
-        image: image && typeof image === 'object' && image.size ? image : null,
+        images,
       });
       return Response.redirect('./?shared=1', 303);
     })());

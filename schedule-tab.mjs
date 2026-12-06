@@ -1,10 +1,10 @@
 // The tab bar and the Schedule tab: the day's schedule file from the vault repo,
-// a free-text/dictated request box, and the evening checklist.
-// Ticks stay in localStorage (ingesture.ticks.<day>) until GitHub confirms the save.
+// a free-text request box, and done-by-default ticks (a block that has ended counts as done).
+// Changes stay in localStorage (ingesture.ticks.<day>) until GitHub confirms the save.
 
 import { getFile, putFile } from './lib/github.mjs';
 import { utf8ToBase64 } from './lib/capture.mjs';
-import { parseDay, applyTicks, todayTallinn, addDays, dayPath } from './lib/schedule.mjs';
+import { parseDay, applyTicks, todayTallinn, addDays, dayPath, effectiveState } from './lib/schedule.mjs';
 
 const TAB_KEY = 'ingesture.tab';
 const TABS = ['ingest', 'schedule'];
@@ -14,12 +14,11 @@ export const COPY = {
   empty: 'No schedule yet — it is made at 06:30.',
   sent: '✓ sent — the schedule updates in a few minutes',
   saved: '✓ saved',
-  offline: 'Offline — your ticks are kept on this phone. Try again later.',
+  offline: 'Offline — your changes are kept on this phone and saved when you are back online.',
   changed: 'Saved. The schedule changed meanwhile; these were no longer in it: ',
   auth: 'Token rejected – open Settings',
   noToken: 'Add your GitHub token in Settings to see the schedule.',
-  nothing: 'Tick what got done first.',
-  raced: 'The schedule changed while saving. Your ticks are kept on this phone — try again.',
+  raced: 'The schedule changed while saving. Your changes are kept on this phone and saved next time.',
 };
 
 // ---------- small helpers ----------
@@ -42,10 +41,15 @@ export function rememberedTab() {
   } catch { return 'ingest'; }
 }
 
+/** `2026-11-27` → `Fri 27.11`. */
+export function shortDay(day) {
+  const [y, m, d] = day.split('-').map(Number);
+  return `${WEEKDAYS[new Date(Date.UTC(y, m - 1, d, 12)).getUTCDay()]} ${d}.${m}`;
+}
+
 /** `Today · Sat 28.11`, `Tomorrow · Sun 29.11`, otherwise `Fri 27.11`. */
 export function dayLabel(day, today) {
-  const [y, m, d] = day.split('-').map(Number);
-  const date = `${WEEKDAYS[new Date(Date.UTC(y, m - 1, d, 12)).getUTCDay()]} ${d}.${m}`;
+  const date = shortDay(day);
   if (day === today) return `Today · ${date}`;
   if (day === addDays(today, 1)) return `Tomorrow · ${date}`;
   return date;
@@ -132,24 +136,32 @@ export function createTabs({ root = document, initial, onChange }) {
 
 // ---------- Schedule tab ----------
 
+const SAVE_DELAY_MS = 1200; // a quick second tap or a typed reason is saved with the first
+
+/** HH:MM now in Europe/Tallinn. */
+function nowTallinn(date) {
+  return new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Tallinn', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(date);
+}
+
 /**
- * @returns {{ show(day?: string): Promise<void>, startMic(): void, hide(): void, focusSave(): void }}
- * attachDictation({ button, field, onInput }) → { start(), stop(), detach() } comes from app.js.
+ * Done by default: blocks that have ended show as done; one tap on the ring marks one skipped
+ * (and asks why), and every change saves itself a moment later.
+ * @returns {{ show(day?: string): Promise<void>, hide(): void, savePending(): Promise<void> }}
  */
-export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, setStatus, attachDictation }) {
+export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, setStatus }) {
   const q = (sel) => root.querySelector(sel);
   const el = {
     prev: q('#day-prev'), next: q('#day-next'), label: q('#day-label'),
     empty: q('#day-empty'), items: q('#schedule-items'), goals: q('#goal-items'),
     goalsHeading: q('#goals-heading'), notes: q('#day-notes'),
-    text: q('#schedule-text'), mic: q('#schedule-mic'), send: q('#schedule-send'),
-    save: q('#save-ticks'), unsaved: q('#unsaved'),
+    text: q('#schedule-text'), send: q('#schedule-send'),
   };
 
   let day = null;        // the day on screen
   let loadToken = 0;     // only the newest load may draw
   let saving = false;
-  let usedMic = false;
+  let saveAgain = false; // a change made during a save is saved right after it
+  let saveTimer = null;
   // day → file text last seen (kept on screen when offline); null = no file; absent = not known yet.
   const loaded = new Map();
 
@@ -160,26 +172,56 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
   // ---------- drawing ----------
 
   function draw() {
-    const today = todayTallinn(new Date());
+    const date = new Date();
+    const today = todayTallinn(date);
+    const now = nowTallinn(date);
     el.label.textContent = dayLabel(day, today);
     const text = loaded.get(day);
     const parsed = text != null ? parseDay(text) : null;
     const ticks = loadTicks(day);
     el.items.replaceChildren();
     el.goals.replaceChildren();
-    for (const item of parsed?.items ?? []) {
-      (item.section === 'goals' ? el.goals : el.items).append(row(item, ticks[item.id]));
+    const items = parsed?.items ?? [];
+    for (const item of items.filter((i) => i.section !== 'goals')) {
+      el.items.append(row(item, ticks[item.id], today, now));
     }
+    drawGoals(items.filter((i) => i.section === 'goals'), ticks, today, now);
     el.empty.hidden = text !== null; // undefined (not loaded yet) shows nothing
     el.goalsHeading.hidden = !el.goals.children.length;
     el.notes.textContent = parsed?.notes ?? '';
     el.notes.hidden = !parsed?.notes;
-    showUnsaved();
   }
 
-  function row(item, tick) {
-    const state = tick?.state ?? item.state;
+  // A goal with milestones due reads as one thing: its name, then the milestones under it.
+  // A goal's own line (its title is the goal's name) needs no heading above it.
+  function drawGoals(goals, ticks, today, now) {
+    const groups = new Map();
+    for (const item of goals) {
+      const key = item.goal ?? `\u0000${item.id}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(item);
+    }
+    for (const [name, list] of groups) {
+      const headed = list.some((i) => splitItem(i).title.replace(/ · due .*$/, '') !== name);
+      if (headed && !name.startsWith('\u0000')) {
+        const h = document.createElement('li');
+        h.className = 'goal-group';
+        h.textContent = name;
+        el.goals.append(h);
+      }
+      for (const item of list) {
+        const li = row(item, ticks[item.id], today, now);
+        li.classList.toggle('in-group', headed);
+        el.goals.append(li);
+      }
+    }
+  }
+
+  function row(item, tick, today, now) {
+    const fileState = tick?.state ?? item.state;
+    const state = effectiveState({ ...item, state: fileState }, day, today, now);
     const reason = tick ? (tick.reason ?? '') : (item.reason ?? '');
+    const isGoal = item.section === 'goals';
     const { time, title } = splitItem(item);
 
     const li = document.createElement('li');
@@ -193,7 +235,14 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
     const box = document.createElement('input');
     box.type = 'checkbox';
     box.checked = state === 'done';
-    box.addEventListener('change', () => setTick(item, box.checked ? 'done' : 'open'));
+    // Unticking a block that has ended means "I skipped it". Before it ends, or on a goal
+    // (only a task), an untick just undoes the tick.
+    const ended = !isGoal && effectiveState({ ...item, state: 'open' }, day, today, now) === 'done';
+    box.addEventListener('change', () => {
+      if (box.checked) setTick(item, 'done');
+      else if (!ended) setTick(item, 'open');
+      else { setTick(item, 'skipped'); focusReason(item.id); }
+    });
     label.append(box);
     if (time) {
       const t = document.createElement('span');
@@ -205,6 +254,8 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
     name.className = 'title';
     name.textContent = title;
     label.append(name);
+    li.append(label);
+    if (isGoal) return li;
 
     const skip = document.createElement('button');
     skip.type = 'button';
@@ -213,11 +264,12 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
     skip.setAttribute('aria-pressed', String(state === 'skipped'));
     skip.setAttribute('aria-label', `Skip ${title}`);
     skip.addEventListener('click', () => {
-      setTick(item, state === 'skipped' ? 'open' : 'skipped');
-      if (state !== 'skipped') root.querySelector(`li[data-id="${CSS.escape(item.id)}"] .reason`)?.focus();
+      if (state === 'skipped') { setTick(item, 'open'); return; }
+      setTick(item, 'skipped');
+      focusReason(item.id);
     });
+    li.append(skip);
 
-    li.append(label, skip);
     if (state === 'skipped') {
       const why = document.createElement('input');
       why.className = 'reason';
@@ -235,14 +287,16 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
     return li;
   }
 
-  function showUnsaved() {
-    const n = Object.keys(loadTicks(day)).length;
-    el.unsaved.hidden = n === 0;
-    el.unsaved.textContent = n ? `${n} unsaved` : '';
-    el.save.classList.toggle('pending', n > 0);
+  function refreshDots() {
+    const ticks = loadTicks(day);
+    for (const li of root.querySelectorAll('li.item[data-id]')) li.dataset.unsaved = String(!!ticks[li.dataset.id]);
   }
 
-  // A tick is kept only while it differs from the file.
+  function focusReason(id) {
+    root.querySelector(`li[data-id="${CSS.escape(id)}"] .reason`)?.focus();
+  }
+
+  // A change is kept only while it differs from the file, and saved a moment after the last tap.
   function setTick(item, state, reason, { redraw = true } = {}) {
     const ticks = loadTicks(day);
     const clean = state === 'skipped' ? (reason ?? ticks[item.id]?.reason ?? item.reason ?? '').replace(/\s+/g, ' ').trim() : '';
@@ -250,7 +304,14 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
     if (same) delete ticks[item.id];
     else ticks[item.id] = state === 'skipped' && clean ? { state, reason: clean } : { state };
     storeTicks(day, ticks);
-    if (redraw) draw(); else showUnsaved();
+    if (redraw) draw();
+    scheduleSave();
+  }
+
+  function scheduleSave() {
+    clearTimeout(saveTimer);
+    const d = day;
+    saveTimer = setTimeout(() => save(d), SAVE_DELAY_MS);
   }
 
   // ---------- loading ----------
@@ -279,7 +340,7 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
     draw();
   }
 
-  // Ticks that now match the file (e.g. saved from another phone) are not "unsaved" any more.
+  // Changes that now match the file (e.g. saved from another phone) are not "unsaved" any more.
   function dropStaleTicks(d, text) {
     const ticks = loadTicks(d);
     const byId = new Map(parseDay(text).items.map((i) => [i.id, i]));
@@ -296,18 +357,15 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
 
   // ---------- saving ----------
 
-  async function save() {
-    if (saving) return;
-    const d = day;
+  async function save(d = day) {
+    if (saving) { saveAgain = true; return; }
     const ticks = loadTicks(d);
-    if (!Object.keys(ticks).length) { setStatus(COPY.nothing); return; }
+    if (!Object.keys(ticks).length) return;
     const s = getSettings();
     if (!s.token) { setStatus(COPY.noToken, 'error'); return; }
-    // Titles for "no longer in it" come from the version the user ticked against.
+    // Titles for "no longer in it" come from the version the change was made against.
     const titles = new Map(parseDay(loaded.get(d) ?? '').items.map((i) => [i.id, i.text]));
     saving = true;
-    el.save.disabled = true;
-    setStatus('Saving…');
     try {
       for (let attempt = 0; attempt < 2; attempt++) {
         const got = await getFile(fetchFn, { ...s, path: dayPath(d) });
@@ -329,7 +387,11 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
           loaded.set(d, text);
           if (missing.length) setStatus(COPY.changed + missing.map((id) => titles.get(id) ?? id).join(', '));
           else setStatus(COPY.saved, 'ok');
-          if (d === day) draw();
+          if (d === day) {
+            // While he is typing a reason, keep the row (and the cursor); only refresh the dots.
+            if (document.activeElement?.closest?.('.reason') && root.contains(document.activeElement)) refreshDots();
+            else draw();
+          }
           return;
         }
         if (put.kind !== 'conflict') { reportSaveError(put); return; }
@@ -337,7 +399,7 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
       setStatus(COPY.raced, 'error');
     } finally {
       saving = false;
-      el.save.disabled = false;
+      if (saveAgain) { saveAgain = false; scheduleSave(); }
     }
   }
 
@@ -345,28 +407,32 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
     if (r.kind === 'network') setStatus(COPY.offline);
     else if (r.kind === 'auth') setStatus(COPY.auth, 'error');
     else if (r.kind === 'missing') setStatus('This day has no schedule file to save into.', 'error');
-    else setStatus(`Could not save (HTTP ${r.status}). Your ticks are kept on this phone.`, 'error');
+    else setStatus(`Could not save (HTTP ${r.status}). Your changes are kept on this phone.`, 'error');
+  }
+
+  // Every day with changes still on this phone (offline, or the app closed before they saved).
+  async function savePending() {
+    const days = [];
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const m = localStorage.key(i)?.match(/^ingesture\.ticks\.(\d{4}-\d{2}-\d{2})$/);
+        if (m) days.push(m[1]);
+      }
+    } catch { return; }
+    for (const d of days.sort()) await save(d);
   }
 
   // ---------- request box ----------
 
   const updateSend = () => { el.send.disabled = !el.text.value.trim(); };
-  const dictation = attachDictation({
-    button: el.mic,
-    field: el.text,
-    onInput: () => { usedMic = true; updateSend(); },
-  });
 
   async function send() {
     const text = el.text.value.trim();
     if (!text) return;
-    dictation.detach(); // late words must not refill the cleared box
-    const mic = usedMic;
     el.text.value = '';
-    usedMic = false;
     updateSend();
     try {
-      await enqueueRequest(text, mic);
+      await enqueueRequest(text);
     } catch (err) {
       el.text.value = text;
       updateSend();
@@ -376,17 +442,16 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
 
   el.text.addEventListener('input', updateSend);
   el.send.addEventListener('click', send);
-  el.save.addEventListener('click', save);
-  el.prev.addEventListener('click', () => load(addDays(day, -1)));
-  el.next.addEventListener('click', () => load(addDays(day, 1)));
+  // Changing day cancels the pending save timer, so whatever is still waiting is saved now.
+  el.prev.addEventListener('click', () => load(addDays(day, -1)).then(savePending));
+  el.next.addEventListener('click', () => load(addDays(day, 1)).then(savePending));
 
   return {
-    show: (d) => load(d ?? day ?? todayTallinn(new Date())),
-    hide: () => dictation.stop(),
-    startMic: () => dictation.start(),
-    focusSave() {
-      el.save.scrollIntoView({ block: 'nearest' });
-      el.save.focus();
+    async show(d) {
+      await load(d ?? day ?? todayTallinn(new Date()));
+      await savePending();
     },
+    hide() {},
+    savePending,
   };
 }

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { putFile, putUnique, getFile, commitMessage, gitBlobSha } from '../lib/github.mjs';
+import { putFile, putUnique, getFile, upsertFile, commitMessage, gitBlobSha } from '../lib/github.mjs';
 
 const ARGS = {
   owner: 'martenmaekivirrg', repo: 'm6nsa-vault', branch: 'main',
@@ -165,4 +165,64 @@ test('putFile omits sha when not given', async () => {
   const f = fakeFetch(201);
   await putFile(f, ARGS);
   assert.equal('sha' in f.calls[0].body, false);
+});
+
+// upsertFile: read, transform, write back (used to append to a daily journal note).
+const UP = { owner: ARGS.owner, repo: ARGS.repo, branch: ARGS.branch, token: ARGS.token, path: 'journal/2026-12-01.md', message: 'ingesture: journal 2026-12-01' };
+const b64 = (s) => Buffer.from(s).toString('base64');
+const fromB64 = (s) => Buffer.from(s, 'base64').toString('utf8');
+const gets = (f) => f.calls.filter((c) => c.method === 'GET');
+const shout = (t) => (t === null ? 'NEW' : `${t}+more`);
+
+test('upsertFile creates the file when it is missing', async () => {
+  const f = fakeFetch(404, 201);
+  const r = await upsertFile(f, UP, shout);
+  assert.deepEqual(r, { ok: true, path: UP.path });
+  assert.equal('sha' in puts(f)[0].body, false);
+  assert.equal(fromB64(puts(f)[0].body.content), 'NEW');
+});
+
+test('upsertFile updates with the sha it read', async () => {
+  const f = fakeFetch({ status: 200, body: { content: b64('old'), sha: 'abc' } }, 200);
+  const r = await upsertFile(f, UP, shout);
+  assert.equal(r.ok, true);
+  assert.equal(puts(f)[0].body.sha, 'abc');
+  assert.equal(fromB64(puts(f)[0].body.content), 'old+more');
+});
+
+test('upsertFile retries once after a conflict', async () => {
+  const f = fakeFetch(
+    { status: 200, body: { content: b64('v1'), sha: 's1' } }, 409,
+    { status: 200, body: { content: b64('v2'), sha: 's2' } }, 200,
+  );
+  const r = await upsertFile(f, UP, shout);
+  assert.equal(r.ok, true);
+  assert.equal(gets(f).length, 2);
+  assert.equal(puts(f).length, 2);
+  assert.equal(puts(f)[1].body.sha, 's2');
+  assert.equal(fromB64(puts(f)[1].body.content), 'v2+more');
+});
+
+test('upsertFile gives up after a second conflict', async () => {
+  const g = { status: 200, body: { content: b64('v'), sha: 's' } };
+  const f = fakeFetch(g, 409, g, 409);
+  const r = await upsertFile(f, UP, shout);
+  assert.equal(r.ok, false);
+  assert.equal(r.kind, 'conflict');
+  assert.equal(puts(f).length, 2);
+});
+
+test('upsertFile reports auth and does not PUT', async () => {
+  const f = fakeFetch(401);
+  assert.equal((await upsertFile(f, UP, shout)).kind, 'auth');
+  assert.equal(puts(f).length, 0);
+});
+
+test('upsertFile returns network/other read errors without a PUT', async () => {
+  const f = fakeFetch(500);
+  assert.equal((await upsertFile(f, UP, shout)).kind, 'other');
+  assert.equal(puts(f).length, 0);
+  const g = fakeFetch(new TypeError('x'));
+  assert.equal((await upsertFile(g, UP, shout)).kind, 'network');
+  assert.equal(puts(g).length, 0);
 });

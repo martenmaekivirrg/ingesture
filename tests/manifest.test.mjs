@@ -8,9 +8,10 @@ const read = (p) => readFileSync(new URL(p, root), 'utf8');
 test('manifest has the three app shortcuts', () => {
   const m = JSON.parse(read('manifest.webmanifest'));
   const byName = Object.fromEntries((m.shortcuts || []).map((s) => [s.name, s]));
-  assert.equal(byName['Schedule: say something']?.url, './?tab=schedule&mic=1');
-  assert.equal(byName["Tonight's checklist"]?.url, './?tab=schedule&view=checklist');
-  assert.equal(byName['Ingest']?.url, './?tab=ingest');
+  assert.equal(m.shortcuts.length, 3);
+  assert.equal(byName['Schedule: type']?.url, './?tab=schedule&focus=1');
+  assert.equal(byName['Skipped anything?']?.url, './?tab=schedule');
+  assert.equal(byName['Capture']?.url, './?tab=ingest&focus=1');
   for (const s of m.shortcuts) assert.equal(s.icons?.[0]?.src, 'icons/icon-192.png');
   assert.equal(m.description, 'Capture thoughts into Obsidian and plan your day.');
 });

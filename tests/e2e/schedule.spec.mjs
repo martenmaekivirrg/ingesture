@@ -3,12 +3,18 @@ import { readFileSync } from 'node:fs';
 
 const SETTINGS = { owner: 'martenmaekivirrg', repo: 'm6nsa-vault', branch: 'main', token: 'test-token' };
 const CONTENTS = '/repos/martenmaekivirrg/m6nsa-vault/contents/';
-const DAY = 'schedule/days/2026-11-28.md';
-const FIXTURE = readFileSync(new URL('../../fixtures/schedule/2026-11-28.md', import.meta.url), 'utf8');
+const DAY = 'schedule/2026/11-Nov/2026-11-28.md';
+const YESTERDAY = 'schedule/2026/11-Nov/2026-11-27.md';
+// The checkout may have CRLF (core.autocrlf); the day file on GitHub is LF.
+const FIXTURE = readFileSync(new URL('../../fixtures/schedule/2026-11-28.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 // The routine re-planned the day: e1 is gone, revision went up.
 const WITHOUT_E1 = FIXTURE
   .replace('revision: 2', 'revision: 3')
-  .replace(/^- \[ \] 17:00.*\r?\n/m, ''); // the checkout may have CRLF (core.autocrlf)
+  .replace(/^- \[ \] 17:00.*\n/m, '');
+// The same plan a day earlier: every block has ended by now.
+const YESTERDAY_FILE = FIXTURE.replace('date: 2026-11-28', 'date: 2026-11-27');
+// Today with a breakfast that ended at 09:30 (it is 12:00), never ticked.
+const WITH_BREAKFAST = FIXTURE.replace('- [ ] 17:00', '- [ ] 09:00–09:30 Breakfast %%id:e4 routine:meal-prep%%\n- [ ] 17:00');
 
 const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
 const unb64 = (s) => Buffer.from(s || '', 'base64').toString('utf8');
@@ -46,10 +52,18 @@ async function mockRepo(page, files, { conflictOnce } = {}) {
   return log;
 }
 
+async function offline(page) {
+  await page.unroute('https://api.github.com/**');
+  await page.route('https://api.github.com/**', (r) => r.abort('internetdisconnected'));
+}
+
 async function openSchedule(page) {
   await page.goto('/');
   await page.getByRole('tab', { name: 'Schedule' }).click();
 }
+
+const row = (page, id) => page.locator(`li[data-id="${id}"]`);
+const ticks = async (page, day = '2026-11-28') => JSON.parse(await page.evaluate((d) => localStorage.getItem(`ingesture.ticks.${d}`), day));
 
 test.beforeEach(async ({ page, context }) => {
   await context.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
@@ -57,19 +71,34 @@ test.beforeEach(async ({ page, context }) => {
   await withToken(page);
 });
 
-test("tab switch shows today's schedule", async ({ page }) => {
+test("tab switch shows today's schedule from the year/month folder", async ({ page }) => {
   const log = await mockRepo(page, { [DAY]: { text: FIXTURE, sha: 'sha-1' } });
   await openSchedule(page);
   await expect(page.getByRole('tab', { name: 'Schedule' })).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('#tab-ingest')).toBeHidden();
   await expect(page.locator('#day-label')).toHaveText('Today · Sat 28.11');
   await expect(page.locator('#schedule-items li')).toHaveCount(3);
-  await expect(page.locator('#goal-items li')).toHaveCount(1);
+  await expect(page.locator('#goal-items li.item')).toHaveCount(1);
   await expect(page.getByRole('checkbox', { name: /Dinner/ })).toBeChecked();
-  await expect(page.getByRole('checkbox', { name: /Essay writing/ })).not.toBeChecked();
-  await expect(page.locator('#schedule-items li[data-id="e3"]')).toHaveAttribute('data-state', 'skipped');
-  await expect(page.locator('#schedule-items li[data-id="e3"] .reason')).toHaveValue('town with friends');
+  await expect(page.getByRole('checkbox', { name: /Essay writing/ })).not.toBeChecked(); // 17:00, still ahead
+  await expect(row(page, 'e3')).toHaveAttribute('data-state', 'skipped');
+  await expect(row(page, 'e3').locator('.reason')).toHaveValue('town with friends');
+  await expect(page.locator('#save-ticks')).toHaveCount(0);
   expect(log.gets).toContain(DAY);
+});
+
+test('a block that has ended counts as done without a tick', async ({ page }) => {
+  await mockRepo(page, {
+    [DAY]: { text: FIXTURE, sha: 'sha-1' },
+    [YESTERDAY]: { text: YESTERDAY_FILE, sha: 'sha-y' },
+  });
+  await openSchedule(page);
+  await page.getByRole('button', { name: 'Previous day' }).click();
+  await expect(page.locator('#day-label')).toHaveText('Fri 27.11');
+  await expect(row(page, 'e1')).toHaveAttribute('data-state', 'done');
+  await expect(page.getByRole('checkbox', { name: /Essay writing/ })).toBeChecked();
+  await expect(row(page, 'e3')).toHaveAttribute('data-state', 'skipped'); // a skip stays a skip
+  await expect(row(page, 't1')).toHaveAttribute('data-state', 'open'); // goals never tick themselves
 });
 
 test('missing day shows the empty message', async ({ page }) => {
@@ -89,7 +118,7 @@ test('the arrows move to tomorrow and yesterday', async ({ page }) => {
   await page.getByRole('button', { name: 'Previous day' }).click();
   await page.getByRole('button', { name: 'Previous day' }).click();
   await expect(page.locator('#day-label')).toHaveText('Fri 27.11');
-  expect(log.gets).toEqual(expect.arrayContaining(['schedule/days/2026-11-29.md', 'schedule/days/2026-11-27.md']));
+  expect(log.gets).toEqual(expect.arrayContaining(['schedule/2026/11-Nov/2026-11-29.md', YESTERDAY]));
 });
 
 test('sending a request PUTs schedule/inbox with the schedule commit', async ({ page }) => {
@@ -102,7 +131,6 @@ test('sending a request PUTs schedule/inbox with the schedule commit', async ({ 
   expect(log.puts).toHaveLength(1);
   const [put] = log.puts;
   expect(put.path).toMatch(/^schedule\/inbox\/\d{4}-\d{2}-\d{2}-\d{6}-schedule\.md$/);
-  expect(put.body.message).toMatch(/^ingesture: schedule /);
   expect(put.body.message).toBe(`ingesture: schedule ${put.path.split('/').pop().replace('.md', '')}`);
   expect(put.text).toContain('source: schedule');
   expect(put.text).toContain('Move the run to tomorrow morning');
@@ -115,21 +143,20 @@ test('an offline request is queued', async ({ page, context }) => {
   await openSchedule(page);
   await expect(page.locator('#schedule-items li')).toHaveCount(3);
   await context.setOffline(true);
-  await page.unroute('https://api.github.com/**');
-  await page.route('https://api.github.com/**', (r) => r.abort('internetdisconnected'));
+  await offline(page);
   await page.fill('#schedule-text', 'Add reading at 20:00');
   await page.click('#schedule-send');
   await expect(page.locator('#queued')).toHaveText('queued (1)');
   await expect(page.locator('#schedule-status')).toHaveText('Saved on this phone. It will send when you are online.');
 });
 
-test('saving ticks PUTs the day file with sha and checklist commit', async ({ page }) => {
-  const log = await mockRepo(page, { [DAY]: { text: FIXTURE, sha: 'sha-1' } });
+test('unticking a done block marks it skipped and saves it by itself', async ({ page }) => {
+  const log = await mockRepo(page, { [DAY]: { text: WITH_BREAKFAST, sha: 'sha-1' } });
   await openSchedule(page);
-  await page.getByRole('checkbox', { name: /Essay writing/ }).click();
-  await expect(page.getByRole('checkbox', { name: /Essay writing/ })).toBeChecked();
-  await expect(page.locator('#unsaved')).toHaveText('1 unsaved');
-  await page.click('#save-ticks');
+  await page.getByRole('checkbox', { name: /Breakfast/ }).click();
+  await expect(row(page, 'e4')).toHaveAttribute('data-state', 'skipped');
+  await expect(row(page, 'e4').locator('.reason')).toBeFocused();
+  await page.keyboard.type('late');
   await expect(page.locator('#schedule-status')).toHaveText('✓ saved');
   expect(log.puts).toHaveLength(1);
   const [put] = log.puts;
@@ -137,57 +164,90 @@ test('saving ticks PUTs the day file with sha and checklist commit', async ({ pa
   expect(put.body.sha).toBe('sha-1');
   expect(put.body.message).toBe('ingesture: checklist 2026-11-28');
   expect(put.body.branch).toBe('main');
-  expect(put.text).toContain('- [x] 17:00–18:00');
-  expect(put.text).toBe(FIXTURE.replace('- [ ] 17:00–18:00', '- [x] 17:00–18:00'));
-  expect(await page.evaluate(() => localStorage.getItem('ingesture.ticks.2026-11-28'))).toBeNull();
-  await expect(page.locator('#unsaved')).toBeHidden();
+  expect(put.text).toContain('- [-] 09:00–09:30 Breakfast %%id:e4 routine:meal-prep skip:"late"%%');
+  expect(await ticks(page)).toBeNull();
+  await expect(row(page, 'e4')).toHaveAttribute('data-unsaved', 'false'); // saved while typing: the dot goes
+  await expect(row(page, 'e4').locator('.reason')).toBeFocused(); // and the cursor stays
 });
 
-test('skipping asks for an optional reason and saves it', async ({ page }) => {
+test('ticking a block that is still ahead saves it as done', async ({ page }) => {
   const log = await mockRepo(page, { [DAY]: { text: FIXTURE, sha: 'sha-1' } });
   await openSchedule(page);
-  const row = page.locator('#schedule-items li[data-id="e1"]');
-  await row.getByRole('button', { name: /Skip/ }).click();
-  await expect(row).toHaveAttribute('data-state', 'skipped');
-  await row.locator('.reason').fill('too tired');
-  await page.click('#save-ticks');
-  await expect(page.locator('#schedule-status')).toHaveText('✓ saved');
-  expect(log.puts[0].text).toContain('- [-] 17:00–18:00 Essay writing (Cambridge) · 2×25 %%id:e1 goal:"Cambridge test" skip:"too tired"%%');
-});
-
-test('unsaved ticks survive a reload', async ({ page }) => {
-  await mockRepo(page, { [DAY]: { text: FIXTURE, sha: 'sha-1' } });
-  await openSchedule(page);
-  await page.getByRole('checkbox', { name: /Cambridge mock test/ }).click();
-  await page.reload();
-  await expect(page.getByRole('tab', { name: 'Schedule' })).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('checkbox', { name: /Cambridge mock test/ })).toBeChecked();
-  await expect(page.locator('#unsaved')).toHaveText('1 unsaved');
-});
-
-test('saving offline keeps the ticks on the phone', async ({ page }) => {
-  await mockRepo(page, { [DAY]: { text: FIXTURE, sha: 'sha-1' } });
-  await openSchedule(page);
-  await expect(page.locator('#schedule-items li')).toHaveCount(3);
-  await page.unroute('https://api.github.com/**');
-  await page.route('https://api.github.com/**', (r) => r.abort('internetdisconnected'));
   await page.getByRole('checkbox', { name: /Essay writing/ }).click();
-  await page.click('#save-ticks');
-  await expect(page.locator('#schedule-status')).toHaveText('Offline — your ticks are kept on this phone. Try again later.');
-  const ticks = JSON.parse(await page.evaluate(() => localStorage.getItem('ingesture.ticks.2026-11-28')));
-  expect(ticks).toEqual({ e1: { state: 'done' } });
-  await expect(page.locator('#schedule-items li')).toHaveCount(3);
+  await expect(page.getByRole('checkbox', { name: /Essay writing/ })).toBeChecked();
+  await expect(page.locator('#schedule-status')).toHaveText('✓ saved');
+  expect(log.puts[0].text).toBe(FIXTURE.replace('- [ ] 17:00–18:00', '- [x] 17:00–18:00'));
 });
 
-test('sha conflict re-applies ticks and reports missing items', async ({ page }) => {
+test('the Skip button skips a block that is still ahead, with a reason', async ({ page }) => {
+  const log = await mockRepo(page, { [DAY]: { text: FIXTURE, sha: 'sha-1' } });
+  await openSchedule(page);
+  await row(page, 'e1').getByRole('button', { name: /Skip/ }).click();
+  await expect(row(page, 'e1')).toHaveAttribute('data-state', 'skipped');
+  await row(page, 'e1').locator('.reason').fill('too tired');
+  await expect(page.locator('#schedule-status')).toHaveText('✓ saved');
+  expect(log.puts.at(-1).text).toContain('- [-] 17:00–18:00 Essay writing (Cambridge) · 2×25 %%id:e1 goal:"Cambridge test" skip:"too tired"%%');
+});
+
+test('unticking a block that is still ahead does not mark it skipped', async ({ page }) => {
+  const log = await mockRepo(page, { [DAY]: { text: FIXTURE, sha: 'sha-1' } });
+  await openSchedule(page);
+  await page.getByRole('checkbox', { name: /Dinner/ }).click(); // [x] in the file, 18:00 is still ahead
+  await expect(row(page, 'e2')).toHaveAttribute('data-state', 'open');
+  await expect(page.locator('#schedule-status')).toHaveText('✓ saved');
+  expect(log.puts[0].text).toContain('- [ ] 18:00–18:45 Dinner %%id:e2 routine:meal-prep%%');
+});
+
+test('a tap undone before the save sends nothing', async ({ page }) => {
+  const log = await mockRepo(page, { [DAY]: { text: FIXTURE, sha: 'sha-1' } });
+  await openSchedule(page);
+  const box = page.getByRole('checkbox', { name: /Essay writing/ });
+  await box.click();
+  await box.click();
+  await page.waitForTimeout(2000);
+  expect(log.puts).toHaveLength(0);
+  expect(await ticks(page)).toBeNull();
+});
+
+test('a skip made offline stays on the phone and is saved when back online', async ({ page, context }) => {
+  await mockRepo(page, { [DAY]: { text: WITH_BREAKFAST, sha: 'sha-1' } });
+  await openSchedule(page);
+  await expect(page.locator('#schedule-items li')).toHaveCount(4);
+  await offline(page);
+  await page.getByRole('checkbox', { name: /Breakfast/ }).click();
+  await expect(page.locator('#schedule-status')).toHaveText('Offline — your changes are kept on this phone and saved when you are back online.');
+  expect(await ticks(page)).toEqual({ e4: { state: 'skipped' } });
+  await expect(row(page, 'e4')).toHaveAttribute('data-unsaved', 'true');
+  await page.unroute('https://api.github.com/**');
+  const log = await mockRepo(page, { [DAY]: { text: WITH_BREAKFAST, sha: 'sha-1' } });
+  await context.setOffline(true);
+  await context.setOffline(false); // fires 'online'
+  await expect(page.locator('#schedule-status')).toHaveText('✓ saved');
+  expect(log.puts[0].text).toContain('- [-] 09:00–09:30 Breakfast');
+});
+
+test('a change not saved yet is still there after a reload, and is saved then', async ({ page }) => {
+  await mockRepo(page, { [DAY]: { text: FIXTURE, sha: 'sha-1' } });
+  await openSchedule(page);
+  await expect(page.locator('#goal-items li.item')).toHaveCount(1);
+  await offline(page);
+  await page.getByRole('checkbox', { name: /Cambridge mock test/ }).click();
+  await expect(page.locator('#schedule-status')).toHaveText(/^Offline/);
+  await page.unroute('https://api.github.com/**');
+  const log = await mockRepo(page, { [DAY]: { text: FIXTURE, sha: 'sha-1' } });
+  await page.reload();
+  await expect(page.getByRole('checkbox', { name: /Cambridge mock test/ })).toBeChecked();
+  await expect(page.locator('#schedule-status')).toHaveText('✓ saved');
+  expect(log.puts[0].text).toContain('- [x] Cambridge mock test');
+});
+
+test('sha conflict re-applies the changes and reports missing items', async ({ page }) => {
   const log = await mockRepo(page, { [DAY]: { text: FIXTURE, sha: 'sha-1' } }, {
     conflictOnce: (files) => { files[DAY] = { text: WITHOUT_E1, sha: 'sha-2' }; },
   });
   await openSchedule(page);
   await page.getByRole('checkbox', { name: /Essay writing/ }).click();
   await page.getByRole('checkbox', { name: /Cambridge mock test/ }).click();
-  await page.click('#save-ticks');
-  await expect(page.locator('#schedule-status')).toHaveText(/^Saved\. The schedule changed meanwhile/);
   await expect(page.locator('#schedule-status')).toHaveText(
     'Saved. The schedule changed meanwhile; these were no longer in it: 17:00–18:00 Essay writing (Cambridge) · 2×25',
   );
@@ -198,6 +258,20 @@ test('sha conflict re-applies ticks and reports missing items', async ({ page })
   expect(log.puts[1].text).toContain('- [x] Cambridge mock test');
   expect(log.puts[1].text).not.toContain('Essay writing');
   await expect(page.locator('#schedule-items li')).toHaveCount(2);
+});
+
+test("a goal's milestones are shown once, under the goal's name", async ({ page }) => {
+  const goals = [
+    '- [ ] Go through the physio routine · due 2026-12-06 %%id:t1 goal:"Refine stretching routine"%%',
+    '- [ ] Write the refined routine down · due 2026-12-06 %%id:t2 goal:"Refine stretching routine"%%',
+    '- [ ] Cambridge test · due 2026-12-01 %%id:t3 goal:"Cambridge test"%%',
+  ].join('\n');
+  const text = FIXTURE.replace(/^- \[ \] Cambridge mock test.*$/m, goals);
+  await mockRepo(page, { [DAY]: { text, sha: 'sha-1' } });
+  await openSchedule(page);
+  await expect(page.locator('#goal-items li.item')).toHaveCount(3);
+  await expect(page.locator('#goal-items .goal-group')).toHaveText(['Refine stretching routine']);
+  await expect(page.locator('#goal-items .skip')).toHaveCount(0);
 });
 
 // A touch swipe as the phone sends it: pointerdown, then pointerup further along.
@@ -243,16 +317,12 @@ test('the Ingest screen shows today\'s date', async ({ page }) => {
   await expect(page.locator('#today')).toHaveText('Saturday, 28 November');
 });
 
-test('?tab=schedule&view=checklist opens the Schedule tab', async ({ page }) => {
+test('an old ?view=checklist link still opens the Schedule tab', async ({ page }) => {
   await mockRepo(page, { [DAY]: { text: FIXTURE, sha: 'sha-1' } });
   await page.goto('/?tab=schedule&view=checklist');
   await expect(page.getByRole('tab', { name: 'Schedule' })).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('#tab-schedule')).toBeVisible();
-  await expect(page.locator('#tab-ingest')).toBeHidden();
-  await expect(page.locator('#day-label')).toHaveText('Today · Sat 28.11');
   await expect(page.locator('#schedule-items li')).toHaveCount(3);
-  await expect(page.locator('#save-ticks')).toBeFocused();
-  await expect(page.locator('#save-ticks')).toBeInViewport();
 });
 
 test('the last tab is remembered and ?tab=ingest wins over it', async ({ page }) => {
@@ -266,26 +336,9 @@ test('the last tab is remembered and ?tab=ingest wins over it', async ({ page })
   await expect(page.locator('#text')).toBeVisible();
 });
 
-test('mic=1 starts dictation into the Schedule input', async ({ page }) => {
-  await page.addInitScript(() => {
-    window.__recs = [];
-    const Fake = class {
-      constructor() { window.__recs.push(this); }
-      start() { this.started = true; }
-      stop() { setTimeout(() => this.onend?.(), 0); }
-      say(...parts) {
-        const results = parts.map((t) => Object.assign([{ transcript: t }], { isFinal: true }));
-        this.onresult?.({ resultIndex: 0, results });
-      }
-    };
-    window.SpeechRecognition = Fake;
-    window.webkitSpeechRecognition = Fake;
-  });
+test('?tab=schedule&focus=1 opens Schedule with the cursor in the request box', async ({ page }) => {
   await mockRepo(page, { [DAY]: { text: FIXTURE, sha: 'sha-1' } });
-  await page.goto('/?tab=schedule&mic=1');
-  await expect(page.locator('#schedule-mic')).toHaveAttribute('aria-pressed', 'true');
-  await page.evaluate(() => window.__recs.at(-1).say('study chemistry tonight'));
-  await expect(page.locator('#schedule-text')).toHaveValue('study chemistry tonight');
-  await expect(page.locator('#schedule-send')).toBeEnabled();
+  await page.goto('/?tab=schedule&focus=1');
+  await expect(page.locator('#schedule-text')).toBeFocused();
   await expect(page.locator('#text')).toHaveValue('');
 });

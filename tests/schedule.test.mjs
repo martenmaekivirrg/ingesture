@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { todayTallinn, addDays, dayPath, parseDay, setState, applyTicks } from '../lib/schedule.mjs';
+import { todayTallinn, addDays, dayPath, parseDay, setState, applyTicks, effectiveState } from '../lib/schedule.mjs';
 
 const FIXTURE = readFileSync(new URL('../fixtures/schedule/2026-11-28.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
@@ -12,8 +12,9 @@ test('parseDay reads the fixture', () => {
   assert.equal(d.items.length, 4);
   assert.deepEqual(d.items[0], {
     id: 'e1', state: 'open', text: '17:00–18:00 Essay writing (Cambridge) · 2×25',
-    start: '17:00', end: '18:00', section: 'schedule',
+    start: '17:00', end: '18:00', section: 'schedule', goal: 'Cambridge test',
   });
+  assert.equal(d.items.find((i) => i.id === 'e2').routine, 'meal-prep');
   const e3 = d.items.find((i) => i.id === 'e3');
   assert.equal(e3.state, 'skipped');
   assert.equal(e3.reason, 'town with friends');
@@ -42,8 +43,44 @@ test('addDays crosses month and year', () => {
   assert.equal(addDays('2026-03-01', -1), '2026-02-28');
 });
 
-test('dayPath', () => {
-  assert.equal(dayPath('2026-11-28'), 'schedule/days/2026-11-28.md');
+test('dayPath puts each day in a year and month folder', () => {
+  assert.equal(dayPath('2026-11-28'), 'schedule/2026/11-Nov/2026-11-28.md');
+  assert.equal(dayPath('2027-01-01'), 'schedule/2027/01-Jan/2027-01-01.md');
+  assert.equal(dayPath('2026-12-06'), 'schedule/2026/12-Dec/2026-12-06.md');
+});
+
+// Done by default: a block that has ended counts as done unless it was skipped.
+const block = (over) => ({ id: 'e1', state: 'open', section: 'schedule', start: '11:00', end: '12:00', ...over });
+
+test('effectiveState: an open block on a past day is done', () => {
+  assert.equal(effectiveState(block(), '2026-11-27', '2026-11-28', '09:00'), 'done');
+});
+
+test('effectiveState: today, a block that has ended (or ends now) is done', () => {
+  assert.equal(effectiveState(block({ start: '10:00', end: '11:00' }), '2026-11-28', '2026-11-28', '12:00'), 'done');
+  assert.equal(effectiveState(block(), '2026-11-28', '2026-11-28', '12:00'), 'done');
+});
+
+test('effectiveState: a block going on now or later is open', () => {
+  assert.equal(effectiveState(block({ start: '11:30', end: '12:30' }), '2026-11-28', '2026-11-28', '12:00'), 'open');
+  assert.equal(effectiveState(block({ start: '17:00', end: '18:00' }), '2026-11-28', '2026-11-28', '12:00'), 'open');
+  assert.equal(effectiveState(block(), '2026-11-29', '2026-11-28', '12:00'), 'open');
+});
+
+test('effectiveState: marks in the file win', () => {
+  assert.equal(effectiveState(block({ state: 'skipped' }), '2026-11-27', '2026-11-28', '12:00'), 'skipped');
+  assert.equal(effectiveState(block({ state: 'done', start: '17:00', end: '18:00' }), '2026-11-28', '2026-11-28', '12:00'), 'done');
+});
+
+test('effectiveState: goal lines never complete by themselves', () => {
+  const goal = { id: 't1', state: 'open', section: 'goals' };
+  assert.equal(effectiveState(goal, '2026-11-20', '2026-11-28', '12:00'), 'open');
+});
+
+test('effectiveState: an untimed block is done once its day has passed', () => {
+  const untimed = { id: 'e9', state: 'open', section: 'schedule' };
+  assert.equal(effectiveState(untimed, '2026-11-27', '2026-11-28', '12:00'), 'done');
+  assert.equal(effectiveState(untimed, '2026-11-28', '2026-11-28', '12:00'), 'open');
 });
 
 test('setState ticks one line and nothing else', () => {

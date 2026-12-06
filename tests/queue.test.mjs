@@ -106,3 +106,12 @@ test('old queued items without folder still go to inbox', async () => {
   assert.equal(up.calls[0].path, 'inbox/2026-11-24-180509-text.md');
   assert.equal(up.calls[0].message, 'ingesture: capture 2026-11-24-180509-text');
 });
+
+test('a journal page queued by an older version is kept, never uploaded as a capture', async () => {
+  const store = memoryStore();
+  await enqueue(store, { date: T1, source: 'text', text: 'Hello' });
+  await store.add({ id: 'old-journal', kind: 'journal', createdAt: T2.getTime(), pages: [{ role: 'private', jpgB64: 'QQ==' }] });
+  const up = fakeUpload();
+  assert.deepEqual(await flush(store, up, SETTINGS), { sent: 1, left: 1, authError: false });
+  assert.deepEqual(up.calls.map((c) => c.path), ['inbox/2026-11-24-180509-text.md']);
+});

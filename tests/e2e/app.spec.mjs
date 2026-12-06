@@ -118,69 +118,20 @@ test('a photo is sent as jpg first, then the md that names it', async ({ page })
   expect(puts[1].text).toContain(`source: photo\nimage: "${stem}.jpg"\nphoto_use: summarize\n`);
 });
 
-// A fake recognizer that behaves like Chrome on Android: each result repeats the
-// whole sentence so far. Every instance is recorded on window.__recs.
-async function fakeAndroidSpeech(page) {
-  await page.addInitScript(() => {
-    window.__recs = [];
-    const Fake = class {
-      constructor() { window.__recs.push(this); }
-      start() { this.started = true; }
-      stop() { setTimeout(() => this.onend?.(), 0); }
-      say(...parts) {
-        const results = parts.map((t) => Object.assign([{ transcript: t }], { isFinal: true }));
-        this.onresult?.({ resultIndex: 0, results });
-      }
-    };
-    window.SpeechRecognition = Fake; // Chromium also has a native one; replace both names
-    window.webkitSpeechRecognition = Fake;
-  });
-}
-
-test('dictation on Android-style results writes each word once', async ({ page }) => {
-  await withToken(page);
-  await fakeAndroidSpeech(page);
-  await page.goto('/');
-  await page.click('#mic');
-  await page.evaluate(() => {
-    const r = window.__recs.at(-1);
-    r.say('sorry baby');
-    r.say('sorry baby', 'sorry baby I am here');
-    r.onend(); // Android ends the session on a short pause
-    window.__recs.at(-1).say('and still talking');
-  });
-  await expect(page.locator('#text')).toHaveValue('sorry baby I am here and still talking');
-  expect(await page.evaluate(() => window.__recs.length)).toBe(2);
-  await expect(page.locator('#mic')).toHaveAttribute('aria-pressed', 'true');
-});
-
-test('words that arrive after Send do not refill the cleared text box', async ({ page }) => {
+// Dictation is gone: Wispr Flow types into whichever box has the cursor.
+test('?focus=1 opens Ingest with the cursor in the text box', async ({ page }) => {
   await withToken(page);
   await mockGitHub(page, 201);
-  await fakeAndroidSpeech(page);
-  await page.goto('/');
-  await page.click('#mic');
-  await page.evaluate(() => {
-    const r = window.__recs.at(-1);
-    r.say('a finished thought');
-    r.stop = () => {}; // like Android: the session has not ended yet when Send stops it
-  });
-  await page.click('#send');
-  await expect(page.locator('#status')).toHaveText('✓ in inbox');
-  await page.evaluate(() => window.__recs.at(-1).say('a finished thought', 'late tail'));
-  await expect(page.locator('#text')).toHaveValue('');
+  await page.goto('/?tab=ingest&focus=1');
+  await expect(page.locator('#text')).toBeFocused();
+  await expect(page).toHaveURL(/\/$/); // a reload must not jump again
 });
 
-test('the dictation language switch picks Estonian and remembers it', async ({ page }) => {
+test('there is no microphone, language switch or Journal chip any more', async ({ page }) => {
   await withToken(page);
-  await fakeAndroidSpeech(page);
   await page.goto('/');
-  await expect(page.getByRole('radio', { name: 'EN' })).toBeChecked();
-  await page.getByRole('radio', { name: 'ET' }).check();
-  await page.click('#mic');
-  expect(await page.evaluate(() => window.__recs.at(-1).lang)).toBe('et-EE');
-  await page.reload();
-  await expect(page.getByRole('radio', { name: 'ET' })).toBeChecked();
+  await expect(page.locator('#mic, #mic-note, #dictation-lang, #schedule-mic, #journal')).toHaveCount(0);
+  await expect(page.getByRole('radio', { name: 'Journal' })).toHaveCount(0);
 });
 
 test.describe('with the service worker', () => {
@@ -210,6 +161,93 @@ test.describe('with the service worker', () => {
     expect(item.md).toContain('source: share\nurl: "https://fs.blog/first-principles/"\n');
   });
 
+  async function controlled(page) {
+    await page.goto('/');
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    await page.reload();
+    await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  }
+
+  // Read the stored share before the app opens it (takeShared deletes it).
+  const storedShare = (page) => page.evaluate(() => new Promise((resolve, reject) => {
+    const req = indexedDB.open('ingesture', 1);
+    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const get = req.result.transaction('shared').objectStore('shared').get('latest');
+      get.onsuccess = () => resolve(get.result
+        ? { images: (get.result.images || []).map((b) => ({ type: b.type, size: b.size })) }
+        : null);
+      get.onerror = () => reject(get.error);
+    };
+  }));
+
+  test('a share with two images keeps both', async ({ page }) => {
+    await controlled(page);
+    await page.evaluate(async () => {
+      const png = (color) => new Promise((resolve) => {
+        const c = document.createElement('canvas');
+        c.width = 40; c.height = 40;
+        const x = c.getContext('2d');
+        x.fillStyle = color; x.fillRect(0, 0, 40, 40);
+        c.toBlob(resolve, 'image/png');
+      });
+      const fd = new FormData();
+      fd.append('image', await png('red'), 'a.png');
+      fd.append('image', await png('blue'), 'b.png');
+      await fetch('./share', { method: 'POST', body: fd });
+    });
+    const stored = await storedShare(page);
+    expect(stored.images).toHaveLength(2);
+    expect(stored.images.map((i) => i.type)).toEqual(['image/png', 'image/png']);
+  });
+
+  test('a share with two images sends them as two captures', async ({ page }) => {
+    await controlled(page);
+    await page.evaluate(async () => {
+      const png = (color) => new Promise((resolve) => {
+        const c = document.createElement('canvas');
+        c.width = 40; c.height = 40;
+        const x = c.getContext('2d');
+        x.fillStyle = color; x.fillRect(0, 0, 40, 40);
+        c.toBlob(resolve, 'image/png');
+      });
+      const fd = new FormData();
+      fd.append('text', 'two slides');
+      fd.append('image', await png('red'), 'a.png');
+      fd.append('image', await png('blue'), 'b.png');
+      await fetch('./share', { method: 'POST', body: fd });
+    });
+    await page.goto('/?shared=1');
+    await page.locator('#close-settings').click(); // no token in this test
+    await expect(page.locator('#photo-more')).toHaveText('+1 more photo');
+    await page.getByRole('radio', { name: 'Notes' }).check();
+    await page.click('#send');
+    await expect(page.locator('#queued')).toHaveText('queued (2)');
+    const items = await queuedItems(page);
+    expect(items).toHaveLength(2);
+    expect(new Set(items.map((i) => i.stem)).size).toBe(2);
+    for (const i of items) {
+      expect(i.md).toContain('photo_use: notes');
+      expect(i.jpgB64).toBeTruthy();
+    }
+    expect(items[0].md).toContain('two slides');
+    expect(items[1].md).not.toContain('two slides');
+  });
+
+  test('empty or non-image files in a share are dropped', async ({ page }) => {
+    await controlled(page);
+    await page.evaluate(async () => {
+      const fd = new FormData();
+      fd.append('text', 'just words');
+      fd.append('image', new Blob([], { type: 'image/png' }), 'empty.png');
+      fd.append('image', new Blob(['hello'], { type: 'text/plain' }), 'note.txt');
+      await fetch('./share', { method: 'POST', body: fd });
+    });
+    expect((await storedShare(page)).images).toHaveLength(0);
+    await page.goto('/?shared=1');
+    await expect(page.locator('#text')).toHaveValue('just words');
+  });
+
   test('a newly published version of the app code reaches an installed phone', async ({ page, context }) => {
     await page.goto('/');
     await page.evaluate(() => navigator.serviceWorker.ready);
@@ -235,7 +273,7 @@ test.describe('with the service worker', () => {
     await context.setOffline(true);
     await page.reload();
     await expect(page.locator('h1')).toHaveText('Ingesture');
-    await expect(page.locator('#mic, #mic-note')).not.toHaveCount(0);
+    await expect(page.locator('#send')).toBeVisible();
   });
 
   test('opening the privacy page does not replace the offline app', async ({ page, context }) => {

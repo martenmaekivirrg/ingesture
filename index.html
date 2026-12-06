@@ -38,7 +38,7 @@
 
     <div class="sheet">
       <label class="visually-hidden" for="text">Your thought</label>
-      <textarea id="text" class="thought" placeholder="Type, dictate or share…" autocomplete="off"></textarea>
+      <textarea id="text" class="thought" placeholder="Type or share…" autocomplete="off"></textarea>
 
       <label class="visually-hidden" for="hint">Where it belongs (optional)</label>
       <input id="hint" class="hint" type="text" placeholder="Where it belongs (optional)" autocomplete="off">
@@ -46,6 +46,7 @@
 
     <section id="photo-panel" class="photo-panel" hidden aria-label="Photo">
       <img id="photo-preview" alt="Photo to send">
+      <p id="photo-more" class="photo-more" hidden></p>
       <fieldset id="photo-use" class="chips">
         <legend class="visually-hidden">What should Claude do with the photo?</legend>
         <label><input type="radio" name="photo-use" value="summarize"><span>Summarize</span></label>
@@ -56,7 +57,6 @@
     </section>
 
     <p id="status" class="status" role="status" aria-live="polite"></p>
-    <p id="mic-note" class="mic-note" hidden>Dictation isn't available in this browser. Use the microphone on your keyboard.</p>
 
     <div class="dock">
     <nav class="controls" aria-label="Capture">
@@ -64,16 +64,8 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
       </label>
       <input id="photo" type="file" accept="image/*" capture="environment" class="visually-hidden">
-      <button id="mic" class="mic" type="button" aria-pressed="false" aria-label="Start dictation">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
-      </button>
       <button id="send" class="send" type="button" disabled>Send</button>
     </nav>
-    <fieldset id="dictation-lang" class="chips dictation-lang">
-      <legend class="visually-hidden">Dictation language</legend>
-      <label title="English"><input type="radio" name="dictation-lang" value="en-US" checked><span>EN</span></label>
-      <label title="Estonian"><input type="radio" name="dictation-lang" value="et-EE"><span>ET</span></label>
-    </fieldset>
     </div>
     </section>
 
@@ -101,15 +93,7 @@
       <div class="request">
         <label class="visually-hidden" for="schedule-text">Request for the schedule</label>
         <textarea id="schedule-text" class="request-text" rows="1" placeholder="Plan or change something…" autocomplete="off"></textarea>
-        <button id="schedule-mic" class="mic small" type="button" aria-pressed="false" aria-label="Start dictation">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
-        </button>
         <button id="schedule-send" class="send" type="button" disabled>Send</button>
-      </div>
-
-      <div class="save-row">
-        <button id="save-ticks" class="save" type="button">Save what got done</button>
-        <span id="unsaved" class="unsaved" hidden></span>
       </div>
     </section>
   </main>

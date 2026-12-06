@@ -3,25 +3,25 @@ import { putUnique } from './lib/github.mjs';
 import { createTabs, createScheduleTab, rememberedTab, COPY } from './schedule-tab.mjs';
 import { resizeToJpegB64 } from './lib/image.mjs';
 import { coalesce } from './lib/sender.mjs';
-import { createDictation } from './lib/dictation.mjs';
 
 const SETTINGS_KEY = 'ingesture.settings';
 const DEFAULTS = { owner: 'martenmaekivirrg', repo: 'm6nsa-vault', branch: 'main', token: '' };
 
 const $ = (id) => document.getElementById(id);
 const el = {
-  text: $('text'), hint: $('hint'), mic: $('mic'), micNote: $('mic-note'), photo: $('photo'),
-  photoPanel: $('photo-panel'), photoPreview: $('photo-preview'), removePhoto: $('remove-photo'),
+  text: $('text'), hint: $('hint'), photo: $('photo'),
+  photoPanel: $('photo-panel'), photoPreview: $('photo-preview'), photoMore: $('photo-more'), removePhoto: $('remove-photo'),
   send: $('send'), status: $('status'), queued: $('queued'),
   settings: $('settings'), settingsForm: $('settings-form'), openSettings: $('open-settings'), closeSettings: $('close-settings'),
   owner: $('owner'), repo: $('repo'), branch: $('branch'), token: $('token'),
 };
 
-// Read before takeShared() clears the address: tab, mic=1, view=checklist (app shortcuts).
+// Read before takeShared() clears the address: tab, focus=1, view=checklist (app shortcuts).
 const params = new URLSearchParams(location.search);
 
 const store = idbStore();
-const state = { photo: null, usedMic: false, fromShare: false, url: '' };
+// photo: the one shown; extraPhotos: the rest of a share of several images (each becomes its own capture).
+const state = { photo: null, extraPhotos: [], fromShare: false, url: '' };
 
 // ---------- settings ----------
 
@@ -118,25 +118,30 @@ const sendQueued = coalesce(flushOnce);
 function sourceOf() {
   if (state.photo) return 'photo';
   if (state.fromShare) return 'share';
-  if (state.usedMic) return 'voice';
   return 'text';
 }
 
+// Several photos become several captures: the first carries the text, url and hint; the
+// others are the same kind of photo, a second apart so each gets its own file name.
 async function send() {
-  ingestDictation.detach(); // late words from that session must not refill the cleared form
   el.send.disabled = true;
   try {
     const photoUse = document.querySelector('input[name="photo-use"]:checked')?.value;
-    const capture = {
-      date: new Date(),
-      source: sourceOf(),
-      text: el.text.value.trim(),
-      url: state.url || undefined,
-      hint: el.hint.value.trim() || undefined,
-      photoUse: state.photo ? photoUse : undefined,
-    };
-    const jpg = state.photo ? await resizeToJpegB64(state.photo) : undefined;
-    await enqueue(store, capture, jpg);
+    const date = new Date();
+    const photos = state.photo ? [state.photo, ...state.extraPhotos] : [null];
+    const jpgs = [];
+    for (const p of photos) jpgs.push(p ? await resizeToJpegB64(p) : undefined);
+    for (let i = 0; i < photos.length; i++) {
+      const first = i === 0;
+      await enqueue(store, {
+        date: new Date(date.getTime() + i * 1000),
+        source: first ? sourceOf() : 'share',
+        text: first ? el.text.value.trim() : '',
+        url: first ? state.url || undefined : undefined,
+        hint: first ? el.hint.value.trim() || undefined : undefined,
+        photoUse: photos[i] ? photoUse : undefined,
+      }, jpgs[i]);
+    }
     resetForm();
     setStatus('Sending…');
     await sendQueued();
@@ -150,7 +155,6 @@ function resetForm() {
   el.text.value = '';
   el.hint.value = '';
   clearPhoto();
-  state.usedMic = false;
   state.fromShare = false;
   state.url = '';
   updateSendButton();
@@ -161,9 +165,16 @@ el.text.addEventListener('input', updateSendButton);
 
 // ---------- photo ----------
 
-function setPhoto(blob) {
+const photoUses = () => [...document.querySelectorAll('input[name="photo-use"]')];
+
+function setPhoto(blob, extras = []) {
   state.photo = blob;
+  state.extraPhotos = extras;
+  if (el.photoPreview.src) URL.revokeObjectURL(el.photoPreview.src);
   el.photoPreview.src = URL.createObjectURL(blob);
+  el.photoMore.hidden = extras.length === 0;
+  el.photoMore.textContent = `+${extras.length} more photo${extras.length === 1 ? '' : 's'}`;
+  el.removePhoto.textContent = extras.length ? 'Remove photos' : 'Remove photo';
   el.photoPanel.hidden = false;
   updateSendButton();
 }
@@ -172,100 +183,18 @@ function clearPhoto() {
   if (el.photoPreview.src) URL.revokeObjectURL(el.photoPreview.src);
   el.photoPreview.removeAttribute('src');
   state.photo = null;
+  state.extraPhotos = [];
+  el.photoMore.hidden = true;
   el.photo.value = '';
-  for (const r of document.querySelectorAll('input[name="photo-use"]')) r.checked = false;
+  for (const r of photoUses()) r.checked = false;
   el.photoPanel.hidden = true;
   updateSendButton();
 }
 
-el.photo.addEventListener('change', () => { if (el.photo.files[0]) setPhoto(el.photo.files[0]); });
-el.removePhoto.addEventListener('click', clearPhoto);
-
-// ---------- dictation ----------
-
-const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-const LANG_KEY = 'ingesture.dictationLang';
-
-function loadLang() {
-  try { return localStorage.getItem(LANG_KEY) || 'en-US'; } catch { return 'en-US'; }
-}
-
-for (const radio of document.querySelectorAll('input[name="dictation-lang"]')) {
-  radio.checked = radio.value === loadLang();
-  radio.addEventListener('change', () => {
-    try { localStorage.setItem(LANG_KEY, radio.value); } catch { /* private mode: this session only */ }
-  });
-}
-
-function chosenLang() {
-  return document.querySelector('input[name="dictation-lang"]:checked')?.value || 'en-US';
-}
-
-/**
- * Wires a mic button to a text field: dictated words are appended to what was typed.
- * Without SpeechRecognition the button is hidden and start() only focuses the field.
- * detach() stops and ignores words that still arrive from that session.
- */
-function attachDictation({ button, field, onInput }) {
-  if (!Recognition) {
-    button.hidden = true;
-    return { start: () => field.focus(), stop() {}, detach() {} };
-  }
-  let dictation = null;
-
-  function start() {
-    if (dictation?.active) return;
-    const baseText = field.value.trim() ? `${field.value.trim()} ` : '';
-    const d = createDictation({
-      Recognition,
-      lang: chosenLang(),
-      silenceMs: 6000,
-      onText: (spoken) => {
-        if (dictation !== d) return; // detached by Send
-        field.value = baseText + spoken;
-        onInput?.();
-      },
-      onListening: (on) => {
-        if (dictation && dictation !== d) return; // a newer dictation owns the button
-        button.setAttribute('aria-pressed', String(on));
-        button.setAttribute('aria-label', on ? 'Stop dictation' : 'Start dictation');
-        if (on) setStatus('Listening… stops after 6 s of silence');
-        else if (statusLines[activeTab].textContent.startsWith('Listening')) setStatus('');
-      },
-      onError: (error) => {
-        if (error === 'not-allowed' || error === 'service-not-allowed') {
-          setStatus('Microphone blocked. Allow it in the browser settings, or use the keyboard mic.', 'error');
-        } else if (error === 'language-not-supported') {
-          setStatus('This phone cannot dictate in that language. Try the keyboard mic.', 'error');
-        } else {
-          setStatus(`Dictation stopped: ${error}`, 'error');
-        }
-      },
-    });
-    dictation = d;
-    d.start();
-  }
-
-  button.addEventListener('click', () => {
-    if (dictation?.active) dictation.stop();
-    else start();
-  });
-  return {
-    start,
-    stop: () => dictation?.stop(),
-    detach() { dictation?.stop(); dictation = null; },
-  };
-}
-
-const ingestDictation = attachDictation({
-  button: el.mic,
-  field: el.text,
-  onInput: () => { state.usedMic = true; updateSendButton(); },
+el.photo.addEventListener('change', () => {
+  if (el.photo.files[0]) setPhoto(el.photo.files[0]);
 });
-if (!Recognition) {
-  el.micNote.hidden = false;
-  $('dictation-lang').hidden = true;
-}
+el.removePhoto.addEventListener('click', clearPhoto);
 
 // ---------- today's date, above the Ingest prompt ----------
 
@@ -285,8 +214,6 @@ const scheduleTab = createScheduleTab({
   getSettings: () => settings,
   fetchFn: (u, i) => fetch(u, i),
   setStatus: (text, kind) => setStatus(text, kind, 'schedule'),
-  attachDictation,
-  // usedMic is part of the interface; the request file's source is always "schedule".
   async enqueueRequest(text) {
     await enqueue(store, { date: new Date(), source: 'schedule', text }, undefined, { folder: 'schedule/inbox', kind: 'schedule' });
     setStatus('Sending…', '', 'schedule');
@@ -298,11 +225,7 @@ const tabs = createTabs({
   initial: ['ingest', 'schedule'].includes(params.get('tab')) ? params.get('tab') : rememberedTab(),
   onChange(name) {
     activeTab = name;
-    if (name === 'schedule') {
-      ingestDictation.stop();
-      return scheduleTab.show();
-    }
-    scheduleTab.hide();
+    if (name === 'schedule') return scheduleTab.show();
     return undefined;
   },
 });
@@ -322,9 +245,10 @@ async function takeShared() {
     if (found) state.url = found[0];
   }
   state.fromShare = true;
-  if (shared.image) setPhoto(shared.image);
+  const images = shared.images ?? (shared.image ? [shared.image] : []); // old worker stored one `image`
+  if (images.length) setPhoto(images[0], images.slice(1));
   updateSendButton();
-  setStatus('Shared item ready. Add a note if you like, then send.');
+  setStatus(images.length ? 'Shared item ready. Pick what the photo is for, then send.' : 'Shared item ready. Add a note if you like, then send.');
 }
 
 function readSharedOnce() {
@@ -350,21 +274,22 @@ function readSharedOnce() {
 
 // ---------- start ----------
 
-window.addEventListener('online', sendQueued);
+window.addEventListener('online', () => {
+  sendQueued();
+  scheduleTab.savePending(); // skips marked while offline
+});
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').catch(() => { /* app still works online */ });
 }
 
 (async () => {
-  if (params.has('tab') || params.has('mic') || params.has('view')) {
-    history.replaceState(null, '', location.pathname); // a reload must not restart the mic
+  if (params.has('tab') || params.has('focus') || params.has('view')) {
+    history.replaceState(null, '', location.pathname); // a reload must not jump again
   }
-  if (tabs.current === 'schedule') {
-    if (params.get('mic') === '1') scheduleTab.startMic();
-    await tabs.ready;
-    if (params.get('view') === 'checklist') scheduleTab.focusSave();
-  }
+  // ?focus=1 (home-screen shortcut): the cursor is in the box, ready for Wispr Flow.
+  if (params.get('focus') === '1') (tabs.current === 'schedule' ? $('schedule-text') : el.text).focus();
+  await tabs.ready;
   await takeShared();
   updateSendButton();
   if (!settings.token && !el.settings.open) openSettings();
