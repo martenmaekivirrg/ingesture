@@ -199,7 +199,7 @@ body {
 
 /* ---------- Schedule ---------- */
 
-.schedule { display: grid; grid-template-rows: auto 1fr auto auto; gap: 0.5rem; }
+.schedule { display: grid; grid-template-rows: auto 1fr auto auto auto; gap: 0.5rem; }
 
 .day-nav { display: grid; grid-template-columns: auto 1fr auto; align-items: center; margin: 0 -0.5rem; }
 .day-label {
@@ -210,6 +210,18 @@ body {
 .day-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-bottom: 0.5rem; }
 .day-empty { margin: 1.5rem 0 0; color: var(--ink-soft); font-size: 1.05rem; max-width: 22rem; }
 .day-notes { margin: 1.5rem 0 0; color: var(--ink-soft); font-size: 0.9rem; line-height: 1.55; white-space: pre-line; }
+/* End of the day: energy 1–5 and one sentence, saved into the day file's ## Evening. */
+.evening { margin: 1.5rem 0 0; }
+.evening[hidden] { display: none; }
+.evening-heading { margin: 0 0 0.4rem; font-size: 0.95rem; font-weight: 500; color: var(--ink-soft); }
+.energy-row { display: flex; gap: 0.4rem; }
+.energy {
+  flex: 1; min-height: 2.75rem; border: 1px solid var(--rule); border-radius: 999px;
+  background: none; color: var(--ink-soft); font: inherit; font-size: 1rem; cursor: pointer;
+}
+.energy[aria-pressed="true"] { border-color: var(--cobalt); background: var(--cobalt); color: var(--cobalt-ink); }
+.energy:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 2px; }
+.evening .evening-note { margin: 0.5rem 0 0; width: 100%; }
 .goals-heading { margin: 1.25rem 0 0.1rem; font-size: 0.95rem; font-weight: 500; color: var(--ink-soft); }
 /* A goal's name above its milestones, so one goal reads as one thing. */
 .goal-group { margin: 0.6rem 0 -0.2rem; font-size: 1rem; font-weight: 500; color: var(--ink); }
@@ -287,6 +299,23 @@ body {
 .request-text::placeholder { color: var(--ink-soft); }
 .request-text:focus-visible { outline: none; }
 .request .send { min-width: 4.5rem; height: 3.25rem; padding: 0 1rem; }
+
+/* What happened to the last few requests: waiting in the inbox, or handled and what changed. */
+.request-status { margin: 0.25rem 0.5rem 0; }
+.request-status-heading { margin: 0 0 0.2rem; font-size: 0.8rem; font-weight: 500; color: var(--ink-soft); }
+.request-list { list-style: none; margin: 0; padding: 0; }
+.request-list li {
+  display: grid; grid-template-columns: 1fr auto; gap: 0 0.75rem; align-items: baseline;
+  padding: 0.35rem 0; border-top: 1px solid var(--rule); font-size: 0.9rem;
+}
+.request-list li:first-child { border-top: 0; }
+.req-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.req-when { font-size: 0.8rem; color: var(--ink-soft); white-space: nowrap; }
+.request-list li[data-state="waiting"] .req-when { color: var(--accent); }
+.req-changed {
+  grid-column: 1 / -1; margin-top: 0.1rem; font-size: 0.8rem; line-height: 1.4; color: var(--ink-soft);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
 
 
 .visually-hidden {

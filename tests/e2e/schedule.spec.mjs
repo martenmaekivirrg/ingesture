@@ -35,6 +35,12 @@ async function mockRepo(page, files, { conflictOnce } = {}) {
     if (req.method() === 'GET') {
       log.gets.push(path);
       const f = files[path];
+      // A folder: GitHub answers with an array of its entries (here: every file under it).
+      const inside = Object.keys(files).filter((k) => k.startsWith(`${path}/`) && !k.slice(path.length + 1).includes('/'));
+      if (!f && inside.length) {
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(inside.map((k) => ({ name: k.split('/').pop(), path: k, type: 'file', sha: files[k].sha }))) });
+        return;
+      }
       if (!f) { await route.fulfill({ status: 404, contentType: 'application/json', body: '{"message":"Not Found"}' }); return; }
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ path, sha: f.sha, encoding: 'base64', content: b64(f.text) }) });
       return;
@@ -136,6 +142,41 @@ test('sending a request PUTs schedule/inbox with the schedule commit', async ({ 
   expect(put.text).toContain('Move the run to tomorrow morning');
   await expect(page.locator('#schedule-text')).toHaveValue('');
   await expect(page.locator('#queued')).toBeHidden();
+});
+
+const INBOX_REQUEST = '---\ncaptured: 2026-11-28T11:30:00+02:00\nsource: schedule\n---\nno gym today\n';
+const SCHEDULE_LOG = [
+  '%% One line per routine run. %%',
+  '- 2026-11-28 06:31 morning → [[2026-11-28]] rev 2: planned the day',
+  '- 2026-11-28 10:01 request → [[2026-11-28]] rev 3: 2026-11-28-100000-schedule "dentist 6-7:30pm" → Dentist 18:00–19:30 added; no task changes',
+  '',
+].join('\n');
+
+test('request status shows a waiting and a handled request', async ({ page }) => {
+  await mockRepo(page, {
+    [DAY]: { text: FIXTURE, sha: 'sha-1' },
+    'schedule/log.md': { text: SCHEDULE_LOG, sha: 'sha-log' },
+    'schedule/inbox/.gitkeep': { text: '', sha: 'sha-keep' },
+    'schedule/inbox/2026-11-28-113000-schedule.md': { text: INBOX_REQUEST, sha: 'sha-req' },
+  });
+  await openSchedule(page);
+  const items = page.locator('#request-list li');
+  await expect(items).toHaveCount(2);
+  await expect(items.nth(0)).toContainText('no gym today');
+  await expect(items.nth(0)).toContainText('waiting');
+  await expect(items.nth(0)).toHaveAttribute('data-state', 'waiting');
+  await expect(items.nth(1)).toContainText('dentist 6-7:30pm');
+  await expect(items.nth(1)).toContainText('Sat 28.11 · rev 3');
+  await expect(items.nth(1)).toContainText('Dentist 18:00–19:30 added');
+  await expect(items.nth(1)).toHaveAttribute('data-state', 'handled');
+});
+
+test('no requests hides the request list', async ({ page }) => {
+  const log = await mockRepo(page, { [DAY]: { text: FIXTURE, sha: 'sha-1' } });
+  await openSchedule(page);
+  await expect(page.locator('#schedule-items li')).toHaveCount(3);
+  await expect.poll(() => log.gets).toContain('schedule/log.md');
+  await expect(page.locator('#request-status')).toBeHidden();
 });
 
 test('an offline request is queued', async ({ page, context }) => {
@@ -341,4 +382,73 @@ test('?tab=schedule&focus=1 opens Schedule with the cursor in the request box', 
   await page.goto('/?tab=schedule&focus=1');
   await expect(page.locator('#schedule-text')).toBeFocused();
   await expect(page.locator('#text')).toHaveValue('');
+});
+
+// ---------- evening line ----------
+
+test('the evening line is hidden at noon', async ({ page }) => {
+  await mockRepo(page, { [DAY]: { text: FIXTURE, sha: 'sha-1' } });
+  await openSchedule(page);
+  await expect(page.locator('#schedule-items li')).toHaveCount(3);
+  await expect(page.locator('#evening')).toBeHidden();
+});
+
+test('after 18:00 an energy tap and a sentence save into ## Evening by themselves', async ({ page }) => {
+  await page.clock.setFixedTime('2026-11-28T17:00:00Z'); // 19:00 in Tallinn
+  const log = await mockRepo(page, { [DAY]: { text: FIXTURE, sha: 'sha-1' } });
+  await openSchedule(page);
+  await expect(page.locator('#evening-heading')).toHaveText('How was today?');
+  await page.getByRole('button', { name: 'Energy 2 of 5' }).click();
+  await expect(page.getByRole('button', { name: 'Energy 2 of 5' })).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('#evening-note').fill('Long day');
+  await expect(page.locator('#schedule-status')).toHaveText('✓ saved');
+  const last = log.puts.at(-1);
+  expect(last.path).toBe(DAY);
+  expect(last.body.message).toBe('ingesture: checklist 2026-11-28');
+  expect(last.text.endsWith('## Evening\nenergy: 2\nLong day\n')).toBe(true);
+  expect(last.text.match(/## Evening/g)).toHaveLength(1);
+  await expect(page.locator('#evening-note')).toBeFocused(); // saved while typing: the cursor stays
+  await expect(page.locator('#evening-note')).toHaveValue('Long day');
+});
+
+test('yesterday asks "How was yesterday?"', async ({ page }) => {
+  await mockRepo(page, { [DAY]: { text: FIXTURE, sha: 'sha-1' }, [YESTERDAY]: { text: YESTERDAY_FILE, sha: 'sha-y' } });
+  await openSchedule(page);
+  await page.click('#day-prev');
+  await expect(page.locator('#day-label')).toHaveText('Fri 27.11');
+  await expect(page.locator('#evening-heading')).toHaveText('How was yesterday?');
+});
+
+test('tapping the pressed energy clears it', async ({ page }) => {
+  await page.clock.setFixedTime('2026-11-28T17:00:00Z');
+  const log = await mockRepo(page, { [DAY]: { text: `${FIXTURE}\n## Evening\nenergy: 4\nFine\n`, sha: 'sha-1' } });
+  await openSchedule(page);
+  const four = page.getByRole('button', { name: 'Energy 4 of 5' });
+  await expect(four).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#evening-note')).toHaveValue('Fine');
+  await four.click();
+  await expect(page.locator('#schedule-status')).toHaveText('✓ saved');
+  expect(log.puts.at(-1).text.endsWith('## Evening\nFine\n')).toBe(true);
+});
+
+test('the request list keeps refreshing after a failed check while a request waits', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-11-28T10:00:00Z') });
+  const files = {
+    [DAY]: { text: FIXTURE, sha: 'sha-1' },
+    'schedule/log.md': { text: SCHEDULE_LOG, sha: 'sha-log' },
+    'schedule/inbox/2026-11-28-113000-schedule.md': { text: INBOX_REQUEST, sha: 'sha-req' },
+  };
+  const log = await mockRepo(page, files);
+  await openSchedule(page);
+  await expect(page.locator('#request-list li').first()).toHaveAttribute('data-state', 'waiting');
+  // The next check fails (GitHub hiccup)…
+  await page.route('**/contents/schedule/log.md*', (r) => r.fulfill({ status: 500, body: '{}' }), { times: 1 });
+  await page.clock.runFor(61000);
+  await expect.poll(() => log.gets.filter((p) => p === 'schedule/inbox').length).toBe(2);
+  // …meanwhile the routine handles the request; the check after that still comes and shows it.
+  delete files['schedule/inbox/2026-11-28-113000-schedule.md'];
+  files['schedule/log.md'] = { text: `${SCHEDULE_LOG}- 2026-11-28 11:35 request → [[2026-11-28]] rev 4: 2026-11-28-113000-schedule "no gym today" → Gym skipped\n`, sha: 'sha-log2' };
+  await page.clock.runFor(61000);
+  await expect(page.locator('#request-list li').first()).toHaveAttribute('data-state', 'handled');
+  await expect(page.locator('#request-list li').first()).toContainText('Gym skipped');
 });

@@ -2,9 +2,10 @@
 // a free-text request box, and done-by-default ticks (a block that has ended counts as done).
 // Changes stay in localStorage (ingesture.ticks.<day>) until GitHub confirms the save.
 
-import { getFile, putFile } from './lib/github.mjs';
+import { getFile, putFile, listDir } from './lib/github.mjs';
 import { utf8ToBase64 } from './lib/capture.mjs';
-import { parseDay, applyTicks, todayTallinn, addDays, dayPath, effectiveState } from './lib/schedule.mjs';
+import { parseDay, applyTicks, todayTallinn, addDays, dayPath, effectiveState, setEvening, cleanNote } from './lib/schedule.mjs';
+import { STEM_RE, parseLog, requestBody, recentRequests } from './lib/requests.mjs';
 
 const TAB_KEY = 'ingesture.tab';
 const TABS = ['ingest', 'schedule'];
@@ -137,6 +138,9 @@ export function createTabs({ root = document, initial, onChange }) {
 // ---------- Schedule tab ----------
 
 const SAVE_DELAY_MS = 1200; // a quick second tap or a typed reason is saved with the first
+const REQUESTS_SHOWN = 5;
+const REQUESTS_REFRESH_MS = 60000; // only while a request is waiting: the routine runs within minutes
+const INBOX_REQUEST = new RegExp(`^(${STEM_RE.source})\\.md$`);
 
 /** HH:MM now in Europe/Tallinn. */
 function nowTallinn(date) {
@@ -155,6 +159,9 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
     empty: q('#day-empty'), items: q('#schedule-items'), goals: q('#goal-items'),
     goalsHeading: q('#goals-heading'), notes: q('#day-notes'),
     text: q('#schedule-text'), send: q('#schedule-send'),
+    reqBox: q('#request-status'), reqList: q('#request-list'),
+    evening: q('#evening'), eveningHeading: q('#evening-heading'), eveningNote: q('#evening-note'),
+    energy: [...root.querySelectorAll('.energy[data-energy]')],
   };
 
   let day = null;        // the day on screen
@@ -168,6 +175,13 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
   const ticksKey = (d) => `ingesture.ticks.${d}`;
   const loadTicks = (d) => readJson(ticksKey(d)) ?? {};
   const storeTicks = (d, t) => writeJson(ticksKey(d), Object.keys(t).length ? t : null);
+  // The evening line not saved yet: { energy, note } (note as typed; cleaned when written).
+  const eveningKey = (d) => `ingesture.evening.${d}`;
+  const loadEvening = (d) => readJson(eveningKey(d));
+  const storeEvening = (d, e) => writeJson(eveningKey(d), e);
+  const NO_EVENING = { energy: null, note: '' };
+  const parsedOf = (d) => { const t = loaded.get(d); return t != null ? parseDay(t) : null; };
+  const sameEvening = (pending, file) => pending.energy === (file ?? NO_EVENING).energy && cleanNote(pending.note) === (file ?? NO_EVENING).note;
 
   // ---------- drawing ----------
 
@@ -190,7 +204,38 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
     el.goalsHeading.hidden = !el.goals.children.length;
     el.notes.textContent = parsed?.notes ?? '';
     el.notes.hidden = !parsed?.notes;
+    drawEvening(parsed, today, now);
   }
+
+  // Today from 18:00, and yesterday (an entry made after midnight still counts for that day).
+  function drawEvening(parsed, today, now) {
+    const show = parsed != null && ((day === today && now >= '18:00') || day === addDays(today, -1));
+    el.evening.hidden = !show;
+    if (!show) return;
+    el.eveningHeading.textContent = day === today ? 'How was today?' : 'How was yesterday?';
+    const ev = loadEvening(day) ?? parsed.evening ?? NO_EVENING;
+    for (const b of el.energy) b.setAttribute('aria-pressed', String(Number(b.dataset.energy) === ev.energy));
+    if (document.activeElement !== el.eveningNote) el.eveningNote.value = ev.note;
+  }
+
+  // Like setTick: kept only while it differs from the file, and saved a moment after the last change.
+  function changeEvening(ev, { redraw = true } = {}) {
+    storeEvening(day, sameEvening(ev, parsedOf(day)?.evening) ? null : ev);
+    if (redraw) draw();
+    scheduleSave();
+  }
+
+  const currentEvening = () => loadEvening(day) ?? parsedOf(day)?.evening ?? NO_EVENING;
+  for (const b of el.energy) {
+    b.addEventListener('click', () => {
+      const ev = currentEvening();
+      const n = Number(b.dataset.energy);
+      changeEvening({ energy: ev.energy === n ? null : n, note: ev.note });
+    });
+  }
+  el.eveningNote.addEventListener('input', () => {
+    changeEvening({ energy: currentEvening().energy, note: el.eveningNote.value }, { redraw: false });
+  });
 
   // A goal with milestones due reads as one thing: its name, then the milestones under it.
   // A goal's own line (its title is the goal's name) needs no heading above it.
@@ -349,6 +394,8 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
       if (item && item.state === t.state && (t.state !== 'skipped' || (t.reason ?? '') === (item.reason ?? ''))) delete ticks[id];
     }
     storeTicks(d, ticks);
+    const ev = loadEvening(d);
+    if (ev && sameEvening(ev, parseDay(text).evening)) storeEvening(d, null);
   }
 
   function statusIs(text) {
@@ -360,7 +407,8 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
   async function save(d = day) {
     if (saving) { saveAgain = true; return; }
     const ticks = loadTicks(d);
-    if (!Object.keys(ticks).length) return;
+    const evening = loadEvening(d);
+    if (!Object.keys(ticks).length && !evening) return;
     const s = getSettings();
     if (!s.token) { setStatus(COPY.noToken, 'error'); return; }
     // Titles for "no longer in it" come from the version the change was made against.
@@ -370,7 +418,9 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
       for (let attempt = 0; attempt < 2; attempt++) {
         const got = await getFile(fetchFn, { ...s, path: dayPath(d) });
         if (!got.ok) { reportSaveError(got); return; }
-        const { text, missing } = applyTicks(got.text, ticks);
+        const ticked = applyTicks(got.text, ticks);
+        const { missing } = ticked;
+        const text = evening ? setEvening(ticked.text, evening) : ticked.text;
         let put = { ok: true };
         if (text !== got.text) {
           put = await putFile(fetchFn, {
@@ -384,6 +434,7 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
             if (JSON.stringify(now[id]) === JSON.stringify(t)) delete now[id];
           }
           storeTicks(d, now);
+          if (JSON.stringify(loadEvening(d)) === JSON.stringify(evening)) storeEvening(d, null);
           loaded.set(d, text);
           if (missing.length) setStatus(COPY.changed + missing.map((id) => titles.get(id) ?? id).join(', '));
           else setStatus(COPY.saved, 'ok');
@@ -415,12 +466,83 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
     const days = [];
     try {
       for (let i = 0; i < localStorage.length; i++) {
-        const m = localStorage.key(i)?.match(/^ingesture\.ticks\.(\d{4}-\d{2}-\d{2})$/);
-        if (m) days.push(m[1]);
+        const m = localStorage.key(i)?.match(/^ingesture\.(?:ticks|evening)\.(\d{4}-\d{2}-\d{2})$/);
+        if (m && !days.includes(m[1])) days.push(m[1]);
       }
     } catch { return; }
     for (const d of days.sort()) await save(d);
   }
+
+  // ---------- request status ----------
+
+  let reqLoading = false;
+  let reqAgain = false;   // asked to load while a load was running (e.g. right after a send)
+  let reqWaiting = false; // the list on screen has a waiting request: keep checking
+  let reqTimer = null;
+
+  // The newest requests: still in schedule/inbox/ (waiting) or named in schedule/log.md (handled).
+  // A failed load keeps the last list; the day view already reports offline and token problems.
+  async function loadRequests() {
+    const s = getSettings();
+    if (!s.token) return;
+    if (reqLoading) { reqAgain = true; return; }
+    reqLoading = true;
+    clearTimeout(reqTimer);
+    try {
+      const [dir, log] = await Promise.all([
+        listDir(fetchFn, { ...s, path: 'schedule/inbox' }),
+        getFile(fetchFn, { ...s, path: 'schedule/log.md' }),
+      ]);
+      if (!dir.ok || !(log.ok || log.kind === 'missing')) return;
+      const files = dir.entries
+        .filter((e) => e.type === 'file' && INBOX_REQUEST.test(e.name))
+        .sort((a, b) => (a.name < b.name ? 1 : -1))
+        .slice(0, REQUESTS_SHOWN);
+      const waiting = [];
+      for (const f of files) {
+        const r = await getFile(fetchFn, { ...s, path: f.path });
+        // Gone while we looked (just handled): the log names it on the next load.
+        if (r.ok) waiting.push({ stem: f.name.match(INBOX_REQUEST)[1], text: requestBody(r.text) });
+      }
+      const list = recentRequests({ log: log.ok ? parseLog(log.text) : [], waiting, limit: REQUESTS_SHOWN });
+      drawRequests(list);
+      reqWaiting = list.some((r) => r.state === 'waiting');
+    } finally {
+      reqLoading = false;
+      // A failed check keeps the last list, so it keeps checking while that list has a waiting request.
+      if (reqAgain) { reqAgain = false; loadRequests(); }
+      else if (reqWaiting) reqTimer = setTimeout(refreshRequests, REQUESTS_REFRESH_MS);
+    }
+  }
+
+  function refreshRequests() {
+    if (document.visibilityState === 'visible' && !root.hidden) loadRequests();
+  }
+
+  function drawRequests(list) {
+    el.reqList.replaceChildren(...list.map((r) => {
+      const li = document.createElement('li');
+      li.dataset.state = r.state;
+      const text = document.createElement('span');
+      text.className = 'req-text';
+      text.textContent = r.text;
+      const when = document.createElement('span');
+      when.className = 'req-when';
+      when.textContent = r.state === 'waiting' ? 'waiting' : r.day ? `${shortDay(r.day)} · rev ${r.rev}` : 'handled';
+      li.append(text, when);
+      if (r.state === 'handled' && r.changed) {
+        const changed = document.createElement('span');
+        changed.className = 'req-changed';
+        changed.textContent = r.changed;
+        li.append(changed);
+      }
+      return li;
+    }));
+    el.reqBox.hidden = !list.length;
+  }
+
+  // The app stays open for days: coming back to it refreshes the list.
+  document.addEventListener('visibilitychange', refreshRequests);
 
   // ---------- request box ----------
 
@@ -433,6 +555,7 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
     updateSend();
     try {
       await enqueueRequest(text);
+      loadRequests();
     } catch (err) {
       el.text.value = text;
       updateSend();
@@ -448,6 +571,7 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
 
   return {
     async show(d) {
+      loadRequests();
       await load(d ?? day ?? todayTallinn(new Date()));
       await savePending();
     },

@@ -86,6 +86,18 @@
         <h3 id="goals-heading" class="goals-heading" hidden>Goals</h3>
         <ul id="goal-items" class="items" aria-labelledby="goals-heading"></ul>
         <p id="day-notes" class="day-notes" hidden></p>
+        <section id="evening" class="evening" aria-labelledby="evening-heading" hidden>
+          <h3 id="evening-heading" class="evening-heading">How was today?</h3>
+          <div class="energy-row" role="group" aria-label="Energy, 1 low to 5 high">
+            <button type="button" class="energy" data-energy="1" aria-pressed="false" aria-label="Energy 1 of 5">1</button>
+            <button type="button" class="energy" data-energy="2" aria-pressed="false" aria-label="Energy 2 of 5">2</button>
+            <button type="button" class="energy" data-energy="3" aria-pressed="false" aria-label="Energy 3 of 5">3</button>
+            <button type="button" class="energy" data-energy="4" aria-pressed="false" aria-label="Energy 4 of 5">4</button>
+            <button type="button" class="energy" data-energy="5" aria-pressed="false" aria-label="Energy 5 of 5">5</button>
+          </div>
+          <input id="evening-note" class="reason evening-note" type="text" maxlength="200" autocomplete="off"
+            placeholder="One sentence about the day…" aria-label="One sentence about the day">
+        </section>
       </div>
 
       <p id="schedule-status" class="status" role="status" aria-live="polite"></p>
@@ -95,6 +107,11 @@
         <textarea id="schedule-text" class="request-text" rows="1" placeholder="Plan or change something…" autocomplete="off"></textarea>
         <button id="schedule-send" class="send" type="button" disabled>Send</button>
       </div>
+
+      <section id="request-status" class="request-status" aria-labelledby="request-status-heading" hidden>
+        <h3 id="request-status-heading" class="request-status-heading">Recent requests</h3>
+        <ul id="request-list" class="request-list"></ul>
+      </section>
     </section>
   </main>
 

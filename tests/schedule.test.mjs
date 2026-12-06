@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { todayTallinn, addDays, dayPath, parseDay, setState, applyTicks, effectiveState } from '../lib/schedule.mjs';
+import { todayTallinn, addDays, dayPath, parseDay, setState, applyTicks, effectiveState, setEvening, cleanNote } from '../lib/schedule.mjs';
 
 const FIXTURE = readFileSync(new URL('../fixtures/schedule/2026-11-28.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
@@ -166,4 +166,58 @@ test('setState never lets %% into the meta, however many percent signs', () => {
   const item = parseDay(out).items[0];
   assert.equal(item.state, 'skipped');
   assert.equal(item.reason, '50% done');
+});
+
+// ---------- evening line ----------
+
+const WITH_EVENING = `${FIXTURE}\n## Evening\nenergy: 2\nTired after gym.\n`;
+
+test('parseDay reads the evening section without changing notes or items', () => {
+  const d = parseDay(WITH_EVENING);
+  assert.deepEqual(d.evening, { energy: 2, note: 'Tired after gym.' });
+  assert.equal(d.notes, 'Why the schedule looks like this today (2–3 lines from Claude).');
+  assert.equal(d.items.length, 4);
+});
+
+test('parseDay: no evening section is null; an energy outside 1–5 is no energy', () => {
+  assert.equal(parseDay(FIXTURE).evening, null);
+  assert.deepEqual(parseDay(`${FIXTURE}\n## Evening\nenergy: 7\n`).evening, { energy: null, note: '' });
+  assert.deepEqual(parseDay(`${FIXTURE}\n## Evening\nenergy: x\nok\n`).evening, { energy: null, note: 'ok' });
+});
+
+test('setEvening appends the section at the end and leaves the rest as it was', () => {
+  const out = setEvening(FIXTURE, { energy: 3, note: 'ok' });
+  assert.equal(out, `${FIXTURE.replace(/\n*$/, '')}\n\n## Evening\nenergy: 3\nok\n`);
+  assert.ok(out.startsWith(FIXTURE.replace(/\n*$/, '')));
+});
+
+test('setEvening writes only what is set', () => {
+  assert.ok(setEvening(FIXTURE, { energy: 4, note: '' }).endsWith('\n## Evening\nenergy: 4\n'));
+  assert.ok(setEvening(FIXTURE, { energy: null, note: 'Calm day' }).endsWith('\n## Evening\nCalm day\n'));
+});
+
+test('setEvening replaces an existing section, and an empty one removes it', () => {
+  const out = setEvening(WITH_EVENING, { energy: 5, note: 'Great' });
+  assert.equal(out, `${FIXTURE.replace(/\n*$/, '')}\n\n## Evening\nenergy: 5\nGreat\n`);
+  assert.equal(setEvening(WITH_EVENING, { energy: null, note: '' }), FIXTURE.replace(/\n*$/, '\n'));
+});
+
+test('setEvening keeps CRLF lines byte for byte and the result parses', () => {
+  const crlf = FIXTURE.replace(/\n/g, '\r\n');
+  const out = setEvening(crlf, { energy: 1, note: 'Done in' });
+  assert.ok(out.startsWith(crlf.replace(/(\r\n)*$/, '')));
+  assert.ok(out.endsWith('\r\n\r\n## Evening\r\nenergy: 1\r\nDone in\r\n'));
+  assert.deepEqual(parseDay(out).evening, { energy: 1, note: 'Done in' });
+});
+
+test('cleanNote makes one line of at most 200 characters, never a heading', () => {
+  assert.equal(cleanNote('  #  two\n lines  '), 'two lines');
+  assert.equal(cleanNote('x'.repeat(250)).length, 200);
+  assert.equal(cleanNote(''), '');
+});
+
+test('a sentence that starts with "Energy:" stays the sentence and keeps the tapped energy', () => {
+  const out = setEvening(FIXTURE, { energy: 2, note: 'Energy: low after school' });
+  assert.deepEqual(parseDay(out).evening, { energy: 2, note: 'Energy: low after school' });
+  assert.deepEqual(parseDay(setEvening(FIXTURE, { energy: null, note: 'energy: ok' })).evening, { energy: null, note: 'energy: ok' });
 });

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { putFile, putUnique, getFile, upsertFile, commitMessage, gitBlobSha } from '../lib/github.mjs';
+import { putFile, putUnique, getFile, listDir, upsertFile, commitMessage, gitBlobSha } from '../lib/github.mjs';
 
 const ARGS = {
   owner: 'martenmaekivirrg', repo: 'm6nsa-vault', branch: 'main',
@@ -225,4 +225,30 @@ test('upsertFile returns network/other read errors without a PUT', async () => {
   const g = fakeFetch(new TypeError('x'));
   assert.equal((await upsertFile(g, UP, shout)).kind, 'network');
   assert.equal(puts(g).length, 0);
+});
+
+test('listDir returns the entries of a folder, read past the HTTP cache', async () => {
+  const body = [
+    { name: '.gitkeep', path: 'schedule/inbox/.gitkeep', type: 'file', sha: 'a', size: 0 },
+    { name: '2026-11-28-113000-schedule.md', path: 'schedule/inbox/2026-11-28-113000-schedule.md', type: 'file', sha: 'b' },
+  ];
+  const f = fakeFetch({ status: 200, body });
+  const r = await listDir(f, { ...ARGS, path: 'schedule/inbox' });
+  assert.deepEqual(r, { ok: true, entries: [
+    { name: '.gitkeep', path: 'schedule/inbox/.gitkeep', type: 'file' },
+    { name: '2026-11-28-113000-schedule.md', path: 'schedule/inbox/2026-11-28-113000-schedule.md', type: 'file' },
+  ] });
+  assert.equal(f.calls[0].url, 'https://api.github.com/repos/martenmaekivirrg/m6nsa-vault/contents/schedule/inbox?ref=main');
+  assert.equal(f.calls[0].init.cache, 'no-store');
+  assert.equal(f.calls[0].init.headers.Authorization, 'Bearer github_pat_SECRET123');
+});
+
+test('listDir: a missing folder is empty', async () => {
+  assert.deepEqual(await listDir(fakeFetch(404), { ...ARGS, path: 'schedule/inbox' }), { ok: true, entries: [] });
+});
+
+test('listDir maps 401, offline, and a file instead of a folder', async () => {
+  assert.deepEqual(await listDir(fakeFetch(401), ARGS), { ok: false, kind: 'auth', status: 401 });
+  assert.deepEqual(await listDir(fakeFetch(new TypeError('Failed to fetch')), ARGS), { ok: false, kind: 'network' });
+  assert.deepEqual(await listDir(fakeFetch({ status: 200, body: { content: '', sha: 'x' } }), ARGS), { ok: false, kind: 'other', status: 200 });
 });
