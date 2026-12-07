@@ -56,3 +56,9 @@ test('daySource: future days prefer the plan, today and earlier the file', () =>
   assert.equal(daySource({ day: '2026-12-07', today, hasFile: false, hasPlan: true }), 'plan');
   assert.equal(daySource({ day: '2026-12-07', today, hasFile: false, hasPlan: false }), 'none');
 });
+
+test('parseWeekPlan keeps the gym split', () => {
+  const p = parseWeekPlan(PLAN);
+  assert.equal(p.days['2026-12-07'][1].split, 'Legs');
+  assert.equal(p.days['2026-12-07'][0].split, undefined);
+});

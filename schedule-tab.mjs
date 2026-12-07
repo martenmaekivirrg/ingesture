@@ -7,6 +7,7 @@ import { utf8ToBase64 } from './lib/capture.mjs';
 import { parseDay, applyTicks, todayTallinn, addDays, dayPath, effectiveState, setEvening, cleanNote } from './lib/schedule.mjs';
 import { STEM_RE, parseLog, requestBody, recentRequests } from './lib/requests.mjs';
 import { isoWeek, weekDays, weekPlanPath, parseWeekPlan, daySource } from './lib/week.mjs';
+import { createBlockSheet } from './block-sheet.mjs';
 
 const TAB_KEY = 'ingesture.tab';
 const TABS = ['ingest', 'schedule'];
@@ -195,6 +196,12 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
     return src === 'plan' ? plan.days[d].map((it, i) => ({ ...it, id: `p${i + 1}`, state: 'open', section: 'schedule' })) : null;
   }
 
+  // Tapping a block's title opens its details; the gym and cardio loggers tick the block when they save.
+  const sheet = createBlockSheet({
+    dialog: document.getElementById('block-sheet'), getSettings, fetchFn, setStatus,
+    setDone: (d, item) => markDone(d, item),
+  });
+
   const ticksKey = (d) => `ingesture.ticks.${d}`;
   const loadTicks = (d) => readJson(ticksKey(d)) ?? {};
   const storeTicks = (d, t) => writeJson(ticksKey(d), Object.keys(t).length ? t : null);
@@ -382,6 +389,7 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
     const box = document.createElement('input');
     box.type = 'checkbox';
     box.checked = state === 'done';
+    box.setAttribute('aria-label', time ? `${time} ${title}` : title);
     // Unticking a block that has ended means "I skipped it". Before it ends, or on a goal
     // (only a task), an untick just undoes the tick.
     const ended = !isGoal && effectiveState({ ...item, state: 'open' }, day, today, now) === 'done';
@@ -391,18 +399,27 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
       else { setTick(item, 'skipped'); focusReason(item.id); }
     });
     if (!draft) label.append(box);
+    // A goal line is a task: the whole line ticks it. A block's time and title open its sheet.
+    const text = isGoal ? label : document.createElement('button');
     if (time) {
       const t = document.createElement('span');
       t.className = 'time';
       t.textContent = time;
-      label.append(t, ' ');
+      text.append(t, ' ');
     }
     const name = document.createElement('span');
     name.className = 'title';
     name.textContent = title;
-    label.append(name);
-    li.append(label);
-    if (isGoal || draft) return li;
+    text.append(name);
+    if (isGoal) { li.append(label); return li; }
+    text.type = 'button';
+    text.className = 'open';
+    text.setAttribute('aria-label', `Open ${title}`);
+    text.addEventListener('click', () => sheet.open(item, {
+      day, today, now, draft, readOnly: draft || day > today, parsed: parsedOf(day), state, reason,
+    }));
+    li.append(label, text);
+    if (draft) return li;
 
     const skip = document.createElement('button');
     skip.type = 'button';
@@ -432,6 +449,15 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
       li.append(why);
     }
     return li;
+  }
+
+  // A logger saved a session: the block counts as done (shown at once when its day is on screen).
+  function markDone(d, item) {
+    if (d === day) { setTick(item, 'done'); return; }
+    const ticks = loadTicks(d);
+    ticks[item.id] = { state: 'done' };
+    storeTicks(d, ticks);
+    save(d);
   }
 
   function refreshDots() {
@@ -609,6 +635,7 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
       }
     } catch { return; }
     for (const d of days.sort()) await save(d);
+    await sheet.savePending();
   }
 
   // ---------- request status ----------

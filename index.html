@@ -135,6 +135,22 @@
     </form>
   </dialog>
 
+  <!-- A schedule block's details: opens from the bottom when its title is tapped (block-sheet.mjs). -->
+  <dialog id="block-sheet" class="block-sheet" aria-labelledby="block-sheet-title">
+    <div class="sheet-inner">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <header class="sheet-head">
+        <p class="sheet-time"></p>
+        <button type="button" class="text-btn sheet-close">Close</button>
+        <h2 id="block-sheet-title" class="sheet-title"></h2>
+        <p class="sheet-kind"></p>
+        <p class="sheet-state"></p>
+      </header>
+      <div class="sheet-body"></div>
+      <footer class="sheet-foot" hidden></footer>
+    </div>
+  </dialog>
+
   <script type="module" src="app.js"></script>
 </body>
 </html>

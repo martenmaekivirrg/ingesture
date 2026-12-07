@@ -221,3 +221,19 @@ test('a sentence that starts with "Energy:" stays the sentence and keeps the tap
   assert.deepEqual(parseDay(out).evening, { energy: 2, note: 'Energy: low after school' });
   assert.deepEqual(parseDay(setEvening(FIXTURE, { energy: null, note: 'energy: ok' })).evening, { energy: null, note: 'energy: ok' });
 });
+
+test('parseDay keeps the gym split, quoted or not', () => {
+  const d = parseDay('- [ ] 16:30–18:00 Gym – Chest %%id:e3 routine:gym split:"Chest and triceps"%%\n- [ ] 12:00–13:30 Gym – Legs %%id:e4 routine:gym split:Legs%%\n- [ ] 19:00–19:30 Dinner %%id:e5 routine:meal-prep%%\n');
+  assert.equal(d.items[0].split, 'Chest and triceps');
+  assert.equal(d.items[1].split, 'Legs');
+  assert.equal(d.items[2].split, undefined);
+});
+
+test('parseDay reads ## Recent cardio without touching items or notes', () => {
+  const withCardio = FIXTURE.replace('## Notes', '## Recent cardio\n- 2026-12-05: Run 5 km · 27:40 · 5:32/km\n- 2026-12-02: Bike 18.4 km · 40:00 · 27.6 km/h\n\n## Notes');
+  const d = parseDay(withCardio);
+  assert.deepEqual(d.recentCardio, ['2026-12-05: Run 5 km · 27:40 · 5:32/km', '2026-12-02: Bike 18.4 km · 40:00 · 27.6 km/h']);
+  assert.deepEqual(d.items, parseDay(FIXTURE).items);
+  assert.equal(d.notes, parseDay(FIXTURE).notes);
+  assert.deepEqual(parseDay(FIXTURE).recentCardio, []);
+});
