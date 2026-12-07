@@ -1,6 +1,7 @@
 import { idbStore, enqueue, flush } from './lib/queue.mjs';
 import { putUnique } from './lib/github.mjs';
 import { createTabs, createScheduleTab, rememberedTab, COPY } from './schedule-tab.mjs';
+import { createAskTab, ASK_COPY } from './ask-tab.mjs';
 import { resizeToJpegB64 } from './lib/image.mjs';
 import { coalesce } from './lib/sender.mjs';
 
@@ -64,7 +65,7 @@ el.settingsForm.addEventListener('submit', () => {
 
 // Each tab has its own status line; shared messages go to the one on screen.
 let activeTab = 'ingest';
-const statusLines = { ingest: el.status, schedule: $('schedule-status') };
+const statusLines = { ingest: el.status, schedule: $('schedule-status'), ask: $('ask-status') };
 
 function setStatus(text, kind = '', tab = activeTab) {
   const line = statusLines[tab];
@@ -98,11 +99,14 @@ async function flushOnce() {
     const r = await flush(store, upload, { ...settings, folder: 'inbox' });
     const left = new Set((await store.all()).map((i) => i.id));
     const sentKinds = new Set(before.filter((i) => !left.has(i.id)).map((i) => i.kind ?? 'capture'));
+    askTab.uploaded(r.uploaded);
     if (r.authError) {
       setStatus('Token rejected – open Settings', 'error');
       openSettings();
     } else if (r.left > 0) {
       setStatus('Saved on this phone. It will send when you are online.');
+    } else if (r.sent > 0 && activeTab === 'ask' && sentKinds.has('ask')) {
+      setStatus(ASK_COPY.sent, 'ok');
     } else if (r.sent > 0) {
       const schedule = sentKinds.has('schedule') && (activeTab === 'schedule' || !sentKinds.has('capture'));
       setStatus(schedule ? COPY.sent : '✓ in inbox', 'ok');
@@ -214,18 +218,37 @@ const scheduleTab = createScheduleTab({
   getSettings: () => settings,
   fetchFn: (u, i) => fetch(u, i),
   setStatus: (text, kind) => setStatus(text, kind, 'schedule'),
-  async enqueueRequest(text) {
-    await enqueue(store, { date: new Date(), source: 'schedule', text }, undefined, { folder: 'schedule/inbox', kind: 'schedule' });
-    setStatus('Sending…', '', 'schedule');
-    await sendQueued();
+  enqueueRequest: (text) => enqueueRequest(text, 'schedule'),
+});
+
+// A Schedule request, from the Schedule tab or from the Review list's decisions (Ask tab).
+async function enqueueRequest(text, tab) {
+  await enqueue(store, { date: new Date(), source: 'schedule', text }, undefined, { folder: 'schedule/inbox', kind: 'schedule' });
+  setStatus('Sending…', '', tab);
+  await sendQueued();
+}
+
+const askTab = createAskTab({
+  root: $('tab-ask'),
+  sheet: $('answer-sheet'),
+  getSettings: () => settings,
+  fetchFn: (u, i) => fetch(u, i),
+  setStatus: (text, kind) => setStatus(text, kind, 'ask'),
+  async enqueueQuestion(text) {
+    const item = await enqueue(store, { date: new Date(), source: 'ask', text }, undefined, { folder: 'inbox', kind: 'ask' });
+    setStatus('Sending…', '', 'ask');
+    return item;
   },
+  sendQueued: () => sendQueued(),
+  enqueueRequest: (text) => enqueueRequest(text, 'ask'),
 });
 
 const tabs = createTabs({
-  initial: ['ingest', 'schedule'].includes(params.get('tab')) ? params.get('tab') : rememberedTab(),
+  initial: ['ingest', 'schedule', 'ask'].includes(params.get('tab')) ? params.get('tab') : rememberedTab(),
   onChange(name) {
     activeTab = name;
     if (name === 'schedule') return scheduleTab.show();
+    if (name === 'ask') return askTab.show();
     return undefined;
   },
 });
@@ -288,7 +311,7 @@ if ('serviceWorker' in navigator) {
     history.replaceState(null, '', location.pathname); // a reload must not jump again
   }
   // ?focus=1 (home-screen shortcut): the cursor is in the box, ready for Wispr Flow.
-  if (params.get('focus') === '1') (tabs.current === 'schedule' ? $('schedule-text') : el.text).focus();
+  if (params.get('focus') === '1') ({ schedule: $('schedule-text'), ask: $('ask-text') }[tabs.current] ?? el.text).focus();
   await tabs.ready;
   await takeShared();
   updateSendButton();

@@ -7,6 +7,8 @@ const T1 = new Date('2026-11-24T16:05:09Z'); // stem 2026-11-24-180509-*
 const T2 = new Date('2026-11-24T16:06:00Z'); // stem 2026-11-24-180600-*
 
 const decode = (b64) => Buffer.from(b64, 'base64').toString('utf8');
+// flush also reports what it uploaded; most tests only look at the counts.
+const counts = ({ sent, left, authError }) => ({ sent, left, authError });
 
 // Fake uploader: answers each call from the script, defaulting to success.
 function fakeUpload(script = {}) {
@@ -24,7 +26,7 @@ test('a text capture is uploaded as inbox/<stem>.md and removed from the queue',
   const store = memoryStore();
   await enqueue(store, { date: T1, source: 'text', text: 'Hello' });
   const up = fakeUpload();
-  assert.deepEqual(await flush(store, up, SETTINGS), { sent: 1, left: 0, authError: false });
+  assert.deepEqual(counts(await flush(store, up, SETTINGS)), { sent: 1, left: 0, authError: false });
   assert.equal(up.calls[0].path, 'inbox/2026-11-24-180509-text.md');
   assert.match(decode(up.calls[0].contentB64), /source: text\n---\n\nHello\n$/);
   assert.equal(up.calls[0].message, 'ingesture: capture 2026-11-24-180509-text');
@@ -36,7 +38,7 @@ test('a network failure keeps the item unchanged for the next flush', async () =
   await enqueue(store, { date: T1, source: 'voice', text: 'Idea' });
   const before = structuredClone(await store.all());
   const up = fakeUpload({ 'inbox/2026-11-24-180509-voice.md': [{ ok: false, kind: 'network' }] });
-  assert.deepEqual(await flush(store, up, SETTINGS), { sent: 0, left: 1, authError: false });
+  assert.deepEqual(counts(await flush(store, up, SETTINGS)), { sent: 0, left: 1, authError: false });
   assert.deepEqual(await store.all(), before);
 });
 
@@ -56,7 +58,7 @@ test('when the jpg succeeds but the md fails, the retry uploads only the md', as
   await flush(store, fakeUpload({ 'inbox/2026-11-24-180509-photo.md': [{ ok: false, kind: 'other', status: 500 }] }), SETTINGS);
   assert.equal((await store.all())[0].jpgDone, true);
   const up2 = fakeUpload();
-  assert.deepEqual(await flush(store, up2, SETTINGS), { sent: 1, left: 0, authError: false });
+  assert.deepEqual(counts(await flush(store, up2, SETTINGS)), { sent: 1, left: 0, authError: false });
   assert.deepEqual(up2.calls.map((c) => c.path), ['inbox/2026-11-24-180509-photo.md']);
 });
 
@@ -76,7 +78,7 @@ test('an auth error stops the flush before the next item', async () => {
   await enqueue(store, { date: T1, source: 'text', text: 'a' });
   await enqueue(store, { date: T2, source: 'text', text: 'b' });
   const up = fakeUpload({ 'inbox/2026-11-24-180509-text.md': [{ ok: false, kind: 'auth', status: 401 }] });
-  assert.deepEqual(await flush(store, up, SETTINGS), { sent: 0, left: 2, authError: true });
+  assert.deepEqual(counts(await flush(store, up, SETTINGS)), { sent: 0, left: 2, authError: true });
   assert.equal(up.calls.length, 1);
 });
 
@@ -112,6 +114,34 @@ test('a journal page queued by an older version is kept, never uploaded as a cap
   await enqueue(store, { date: T1, source: 'text', text: 'Hello' });
   await store.add({ id: 'old-journal', kind: 'journal', createdAt: T2.getTime(), pages: [{ role: 'private', jpgB64: 'QQ==' }] });
   const up = fakeUpload();
-  assert.deepEqual(await flush(store, up, SETTINGS), { sent: 1, left: 1, authError: false });
+  assert.deepEqual(counts(await flush(store, up, SETTINGS)), { sent: 1, left: 1, authError: false });
   assert.deepEqual(up.calls.map((c) => c.path), ['inbox/2026-11-24-180509-text.md']);
+});
+
+test('an ask item is committed as a capture, so the filing routine starts', async () => {
+  const store = memoryStore();
+  await enqueue(store, { date: T1, source: 'ask', text: 'What did Maltz say?' }, undefined, { folder: 'inbox', kind: 'ask' });
+  const up = fakeUpload();
+  await flush(store, up, SETTINGS);
+  assert.equal(up.calls.length, 1);
+  assert.equal(up.calls[0].path, 'inbox/2026-11-24-180509-ask.md');
+  assert.equal(up.calls[0].message, 'ingesture: capture 2026-11-24-180509-ask');
+  assert.match(decode(up.calls[0].contentB64), /source: ask\n---\n\nWhat did Maltz say\?\n$/);
+});
+
+test('flush reports what it uploaded, with the final stem', async () => {
+  const store = memoryStore();
+  const item = await enqueue(store, { date: T1, source: 'ask', text: 'q' }, undefined, { folder: 'inbox', kind: 'ask' });
+  const up = fakeUpload({ 'inbox/2026-11-24-180509-ask.md': [{ ok: true, path: 'inbox/2026-11-24-180509-ask-2.md' }] });
+  const r = await flush(store, up, SETTINGS);
+  assert.deepEqual(r.uploaded, [{ id: item.id, kind: 'ask', stem: '2026-11-24-180509-ask-2' }]);
+});
+
+test('failed uploads are not reported as uploaded', async () => {
+  const store = memoryStore();
+  await enqueue(store, { date: T1, source: 'ask', text: 'q' }, undefined, { folder: 'inbox', kind: 'ask' });
+  const up = fakeUpload({ 'inbox/2026-11-24-180509-ask.md': [{ ok: false, kind: 'network' }] });
+  const r = await flush(store, up, SETTINGS);
+  assert.deepEqual(r.uploaded, []);
+  assert.equal(r.left, 1);
 });

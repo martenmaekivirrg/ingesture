@@ -10,7 +10,7 @@ import { isoWeek, weekDays, weekPlanPath, parseWeekPlan, daySource } from './lib
 import { createBlockSheet } from './block-sheet.mjs';
 
 const TAB_KEY = 'ingesture.tab';
-const TABS = ['ingest', 'schedule'];
+const TABS = ['ingest', 'schedule', 'ask'];
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -89,9 +89,9 @@ function splitItem(item) {
  */
 export function swipeTarget({ dx, dy, current }) {
   if (Math.abs(dx) < 60 || Math.abs(dx) <= 2 * Math.abs(dy)) return null;
-  if (dx < 0 && current === 'ingest') return 'schedule';
-  if (dx > 0 && current === 'schedule') return 'ingest';
-  return null;
+  const i = TABS.indexOf(current);
+  if (i < 0) return null;
+  return TABS[i + (dx < 0 ? 1 : -1)] ?? null; // a swipe left brings in the tab to the right
 }
 
 export function createTabs({ root = document, initial, onChange }) {

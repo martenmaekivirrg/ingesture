@@ -237,3 +237,19 @@ test('parseDay reads ## Recent cardio without touching items or notes', () => {
   assert.equal(d.notes, parseDay(FIXTURE).notes);
   assert.deepEqual(parseDay(FIXTURE).recentCardio, []);
 });
+
+test('parseDay ignores the record sections (## Captured, ## Calendar)', () => {
+  const record = '\n## Captured\n- 09:53 capture 2026-12-03-095329-text → [[Think Like a Stoic]]\n- 18:02 asked → [[2026-12-03-180211-ask]]\n\n'
+    + '## Calendar\n- 08:00–09:30 Lai matemaatika\n- all day: Isa sünnipäev\n';
+  const plain = setEvening(FIXTURE, { energy: 4, note: 'Good day' });
+  const withRecord = setEvening(FIXTURE.replace(/\n*$/, '\n') + record, { energy: 4, note: 'Good day' });
+  const d = parseDay(withRecord);
+  assert.deepEqual(d.items, parseDay(plain).items);
+  assert.equal(d.notes, parseDay(FIXTURE).notes);
+  assert.deepEqual(d.evening, { energy: 4, note: 'Good day' });
+  // setEvening keeps the record before ## Evening, and replacing the evening keeps it too.
+  const again = setEvening(withRecord, { energy: 2, note: 'Tired' });
+  assert.ok(again.indexOf('## Captured') < again.indexOf('## Calendar'));
+  assert.ok(again.indexOf('## Calendar') < again.indexOf('## Evening'));
+  assert.ok(again.includes('- all day: Isa sünnipäev\n\n## Evening\nenergy: 2\nTired\n'));
+});

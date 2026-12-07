@@ -291,3 +291,16 @@ test.describe('with the service worker', () => {
     await expect(page.locator('h1')).toHaveText('Privacy');
   });
 });
+
+test('?tab=ask opens the Ask tab, and it is remembered', async ({ page }) => {
+  await withToken(page);
+  await page.route('https://api.github.com/**', (r) => r.fulfill({ status: 404, contentType: 'application/json', body: '{"message":"Not Found"}' }));
+  await page.goto('/?tab=ask');
+  await expect(page.getByRole('tab', { name: 'Ask' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#tab-ask')).toBeVisible();
+  await expect(page.locator('#tab-ingest')).toBeHidden();
+  await page.getByRole('tab', { name: 'Schedule' }).click();
+  await page.getByRole('tab', { name: 'Ask' }).click();
+  await page.goto('/');
+  await expect(page.getByRole('tab', { name: 'Ask' })).toHaveAttribute('aria-selected', 'true');
+});

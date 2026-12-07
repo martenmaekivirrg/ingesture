@@ -12,7 +12,12 @@ test('a long swipe right on Schedule opens Ingest', () => {
 
 test('a swipe towards a side with no tab does nothing', () => {
   assert.equal(swipeTarget({ dx: 120, dy: 0, current: 'ingest' }), null);
-  assert.equal(swipeTarget({ dx: -120, dy: 0, current: 'schedule' }), null);
+  assert.equal(swipeTarget({ dx: -120, dy: 0, current: 'ask' }), null);
+});
+
+test('Ask is the third tab: left from Schedule, right back to Schedule', () => {
+  assert.equal(swipeTarget({ dx: -120, dy: 0, current: 'schedule' }), 'ask');
+  assert.equal(swipeTarget({ dx: 120, dy: 0, current: 'ask' }), 'schedule');
 });
 
 test('a short swipe does nothing', () => {

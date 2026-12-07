@@ -23,6 +23,7 @@
       <div class="tabs" role="tablist" aria-label="Mode">
         <button id="tabbtn-ingest" class="tab" type="button" role="tab" aria-selected="true" aria-controls="tab-ingest" data-tab="ingest">Ingest</button>
         <button id="tabbtn-schedule" class="tab" type="button" role="tab" aria-selected="false" aria-controls="tab-schedule" data-tab="schedule" tabindex="-1">Schedule</button>
+        <button id="tabbtn-ask" class="tab" type="button" role="tab" aria-selected="false" aria-controls="tab-ask" data-tab="ask" tabindex="-1">Ask</button>
       </div>
       <span id="queued" class="queued" hidden></span>
       <button id="open-settings" class="icon-btn" type="button" aria-label="Settings">
@@ -117,6 +118,28 @@
         <ul id="request-list" class="request-list"></ul>
       </section>
     </section>
+
+    <section id="tab-ask" class="pane ask" role="tabpanel" aria-labelledby="tabbtn-ask" hidden>
+      <details id="review" class="review" hidden>
+        <summary id="review-heading" class="review-heading"></summary>
+        <p class="review-help">From this week's vault check-up. Keep a note as it is, or say how to fix it.</p>
+        <ul id="review-list" class="review-list" aria-labelledby="review-heading"></ul>
+        <button id="review-send" class="send review-send" type="button" hidden></button>
+      </details>
+      <div class="greeting">
+        <h2 class="prompt">What do you want to know?</h2>
+      </div>
+      <div class="request ask-box">
+        <label class="visually-hidden" for="ask-text">Your question</label>
+        <textarea id="ask-text" class="request-text" rows="1" placeholder="Ask your notes…" autocomplete="off"></textarea>
+        <button id="ask-send" class="send" type="button" disabled>Send</button>
+      </div>
+      <p id="ask-status" class="status" role="status" aria-live="polite"></p>
+      <section id="questions" class="request-status questions" aria-labelledby="questions-heading" hidden>
+        <h3 id="questions-heading" class="request-status-heading">Your questions</h3>
+        <ul id="question-list" class="request-list question-list"></ul>
+      </section>
+    </section>
   </main>
 
   <dialog id="settings" class="settings" aria-labelledby="settings-title">
@@ -148,6 +171,19 @@
       </header>
       <div class="sheet-body"></div>
       <footer class="sheet-foot" hidden></footer>
+    </div>
+  </dialog>
+
+  <!-- An answer from the vault: opens from the bottom when an answered question is tapped (ask-tab.mjs). -->
+  <dialog id="answer-sheet" class="block-sheet answer-sheet" aria-labelledby="answer-sheet-title">
+    <div class="sheet-inner">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <header class="sheet-head">
+        <p class="sheet-time"></p>
+        <button type="button" class="text-btn sheet-close">Close</button>
+        <h2 id="answer-sheet-title" class="sheet-title"></h2>
+      </header>
+      <div class="sheet-body"></div>
     </div>
   </dialog>
 
