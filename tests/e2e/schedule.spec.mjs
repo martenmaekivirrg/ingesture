@@ -465,6 +465,19 @@ test('the request list keeps refreshing after a failed check while a request wai
   await expect(page.locator('#schedule-items li')).toHaveCount(2);
 });
 
+// ---------- calendar events ----------
+const EVENTS = '## Events\n- all day: Trip\n- 08:45–09:55 Maths lesson\n- 19:00–22:00 Birthday party\n';
+
+test('the day view lists calendar events among the blocks, read only', async ({ page }) => {
+  await mockRepo(page, { [DAY]: { text: FIXTURE.replace('## Goals', `${EVENTS}\n## Goals`), sha: 'sha-1' } });
+  await openSchedule(page);
+  await expect(page.locator('#schedule-items .time'))
+    .toHaveText(['all day', '08:45–09:55', '17:00–18:00', '18:00–18:45', '19:00–19:45', '19:00–22:00']);
+  const party = page.locator('#schedule-items .event', { hasText: 'Birthday party' });
+  await expect(party).toContainText('calendar');
+  await expect(party.locator('input, button')).toHaveCount(0);
+});
+
 // ---------- week view (stage 3) ----------
 const PLAN_PATH = 'schedule/weeks/2026-W50-plan.md';
 const PLAN = readFileSync(new URL('../../fixtures/schedule/2026-W50-plan.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
@@ -483,6 +496,16 @@ const card = (page, d) => page.locator(`.week-day[data-day="${d}"]`);
 test.describe('week view', () => {
   test.beforeEach(async ({ page }) => {
     await page.clock.setFixedTime('2026-12-12T10:00:00Z'); // Sat 12:00 in Tallinn
+  });
+
+  test('calendar events show on their day, in time order', async ({ page }) => {
+    const events = '\n## Events\n- 08:45–09:55 Maths lesson\n- 19:30–22:30 Concert\n';
+    await mockRepo(page, weekFiles({ [SAT]: { text: SAT_FILE + events, sha: 'sha-s2' } }));
+    await openSchedule(page);
+    await view(page, 'week').click();
+    await expect(card(page, '2026-12-12').locator('.week-item .title'))
+      .toHaveText(['Maths lesson', 'Long run', 'Concert', 'Party (until 02:00)']);
+    await expect(card(page, '2026-12-12').locator('.week-item.event')).toHaveCount(2);
   });
 
   test('shows 7 days from the day files and the plan', async ({ page }) => {

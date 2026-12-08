@@ -253,3 +253,20 @@ test('parseDay ignores the record sections (## Captured, ## Calendar)', () => {
   assert.ok(again.indexOf('## Calendar') < again.indexOf('## Evening'));
   assert.ok(again.includes('- all day: Isa sünnipäev\n\n## Evening\nenergy: 2\nTired\n'));
 });
+
+test('parseDay reads the calendar events, and a past day record wins over them', () => {
+  const head = ['---', 'date: 2026-12-11', '---', '- [ ] 07:40–08:00 Breakfast %%id:e1%%', '', '## Events',
+    '- all day: Trip', '- 08:45–09:55 Maths lesson', '- 19:00–22:00 Birthday party', '', '## Notes', 'why'];
+  const d = parseDay(head.join('\n'));
+  assert.deepEqual(d.events, [
+    { allDay: true, title: 'Trip' },
+    { start: '08:45', end: '09:55', title: 'Maths lesson' },
+    { start: '19:00', end: '22:00', title: 'Birthday party' },
+  ]);
+  assert.equal(d.items.length, 1);
+  assert.equal(d.notes, 'why');
+  const recorded = parseDay([...head, '', '## Calendar', '- 08:45–09:55 Maths lesson', '', '## Evening', 'energy: 2'].join('\n'));
+  assert.deepEqual(recorded.events, [{ start: '08:45', end: '09:55', title: 'Maths lesson' }]);
+  assert.equal(recorded.evening.energy, 2);
+  assert.deepEqual(parseDay('- [ ] hello %%id:a1%%').events, []);
+});

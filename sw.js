@@ -1,7 +1,7 @@
 // Ingesture service worker: offline app shell + Android share target.
 // Docs: MDN share_target ("Receiving share data using POST"), checked 2026-11-24 via Context7.
 
-const CACHE = 'ingesture-v11';
+const CACHE = 'ingesture-v12';
 const SHELL = [
   './', './index.html', './app.css', './app.js', './manifest.webmanifest',
   './lib/capture.mjs', './lib/github.mjs', './lib/queue.mjs', './lib/image.mjs', './lib/sender.mjs',

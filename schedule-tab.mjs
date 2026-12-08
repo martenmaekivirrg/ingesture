@@ -4,7 +4,7 @@
 
 import { getFile, putFile, listDir } from './lib/github.mjs';
 import { utf8ToBase64 } from './lib/capture.mjs';
-import { parseDay, applyTicks, todayTallinn, addDays, dayPath, effectiveState, setEvening, cleanNote } from './lib/schedule.mjs';
+import { parseDay, applyTicks, todayTallinn, addDays, dayPath, effectiveState, setEvening, cleanNote, timeline } from './lib/schedule.mjs';
 import { STEM_RE, parseLog, requestBody, recentRequests, requestSummary, requestCheckMs } from './lib/requests.mjs';
 import { shiftBlock, changeRequest } from './lib/changes.mjs';
 import { isoWeek, weekDays, weekPlanPath, parseWeekPlan, daySource } from './lib/week.mjs';
@@ -294,13 +294,29 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
     const parsed = text != null ? parseDay(text) : null;
     const ticks = loadTicks(day);
     const items = parsed?.items ?? [];
-    for (const item of items.filter((i) => i.section !== 'goals')) {
-      el.items.append(row(item, ticks[item.id], today, now));
+    for (const { item, event } of timeline(items.filter((i) => i.section !== 'goals'), parsed?.events ?? [])) {
+      el.items.append(event ? eventRow(event) : row(item, ticks[item.id], today, now));
     }
     el.empty.hidden = text !== null; // undefined (not loaded yet) shows nothing
     el.notes.textContent = parsed?.notes ?? '';
     el.notes.hidden = !parsed?.notes;
     drawEvening(parsed, today, now);
+  }
+
+  // An event from his calendar: shown so the day is whole, with nothing to tick or open.
+  function eventRow(event) {
+    const part = (className, text) => {
+      const s = document.createElement('span');
+      s.className = className;
+      s.textContent = text;
+      return s;
+    };
+    const li = document.createElement('li');
+    li.className = 'item event';
+    const what = part('what', '');
+    what.append(part('time', event.allDay ? 'all day' : `${event.start}–${event.end}`), ' ', part('title', event.title));
+    li.append(part('mark', ''), what, part('visually-hidden', 'calendar'));
+    return li;
   }
 
   // 7 rows, Monday to Sunday: each day's file, or the plan's draft where there is none yet.
@@ -313,7 +329,9 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
       const draft = draftItems(d);
       const source = draft ? 'plan' : text != null ? 'file' : 'none';
       const ticks = loadTicks(d);
-      const items = draft ?? (text != null ? parseDay(text).items.filter((i) => i.section !== 'goals') : []);
+      const parsed = !draft && text != null ? parseDay(text) : null;
+      const items = draft ?? parsed?.items.filter((i) => i.section !== 'goals') ?? [];
+      const entries = timeline(items, parsed?.events ?? []);
       const li = document.createElement('li');
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -332,21 +350,21 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
       if (source === 'plan') { const em = document.createElement('em'); em.textContent = 'draft'; head.append(em); }
       const list = document.createElement('ul');
       list.className = 'week-items';
-      if (!items.length) {
+      if (!entries.length) {
         const none = document.createElement('li');
         none.className = 'week-none';
         none.textContent = text === undefined && !draft && !plans.has(week) ? '' : 'Not planned';
         list.append(none);
       }
-      for (const item of items) {
-        const state = source === 'plan' ? 'open' : effectiveState({ ...item, state: ticks[item.id]?.state ?? item.state }, d, today, now);
-        const { title } = splitItem(item);
+      for (const { item, event } of entries) {
+        const state = event ? 'event' : source === 'plan' ? 'open' : effectiveState({ ...item, state: ticks[item.id]?.state ?? item.state }, d, today, now);
+        const { title } = event ?? splitItem(item);
         const it = document.createElement('li');
-        it.className = 'week-item';
+        it.className = event ? 'week-item event' : 'week-item';
         it.dataset.state = state;
         const t = document.createElement('span');
         t.className = 'time';
-        t.textContent = item.start ?? '';
+        t.textContent = (event ?? item).start ?? '';
         const n = document.createElement('span');
         n.className = 'title';
         n.textContent = title;
@@ -354,7 +372,7 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
         list.append(it);
       }
       btn.append(head, list);
-      btn.setAttribute('aria-label', `${dayLabel(d, today)}${source === 'plan' ? ', draft' : ''}: ${items.length ? items.map((i) => splitItem(i).title).join(', ') : 'not planned'}`);
+      btn.setAttribute('aria-label', `${dayLabel(d, today)}${source === 'plan' ? ', draft' : ''}: ${entries.length ? entries.map(({ item, event }) => event?.title ?? splitItem(item).title).join(', ') : 'not planned'}`);
       btn.addEventListener('click', () => { mode = 'day'; load(d).then(savePending); });
       li.append(btn);
       return li;

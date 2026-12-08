@@ -293,6 +293,7 @@ body {
 .week-items { list-style: none; margin: 0; padding: 0; font-size: 0.92rem; line-height: 1.45; min-width: 0; }
 .week-item { display: grid; grid-template-columns: 3rem 1fr; gap: 0.4rem; }
 .week-item .time { color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.week-item.event { --tint: color-mix(in srgb, var(--ink-soft) 14%, transparent); background: var(--tint); box-shadow: -0.3rem 0 0 var(--tint); border-radius: 0.25rem; }
 .week-item .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .week-item[data-state="skipped"] .title { text-decoration: line-through; color: var(--ink-soft); }
 .week-day[data-source="plan"] .week-items { color: var(--ink-soft); }
@@ -325,6 +326,11 @@ body {
 
 .items { list-style: none; margin: 0; padding: 0; }
 .items:empty { display: none; }
+
+/* His calendar's events have nothing to tick: a solid bar sits on the thread where a block has its ring. */
+.item.event { grid-template-columns: auto 1fr; column-gap: 0.75rem; }
+.item.event .mark { position: relative; align-self: stretch; width: 0.5rem; margin: 0.55rem 0.5rem; border-radius: 0.25rem; background: var(--ink-soft); }
+.item.event .what { display: flex; align-items: flex-start; gap: 0.75rem; min-width: 0; padding: 0.8rem 0 0.65rem; font-size: 1.05rem; line-height: 1.45; }
 
 /* One row: ring · time · title · skip. A thin thread joins the rings down the day. */
 .item { position: relative; display: grid; grid-template-columns: 1fr auto; align-items: start; }
