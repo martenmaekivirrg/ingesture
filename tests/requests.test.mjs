@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseLog, requestBody, recentRequests } from '../lib/requests.mjs';
+import { parseLog, requestBody, recentRequests, requestSummary } from '../lib/requests.mjs';
 
 // Lines in the format of the vault's schedule/log.md, plus a stopped run.
 const LOG = `%% One line per routine run. %%
@@ -78,4 +78,18 @@ test('recentRequests: a request still in the inbox is waiting, even if a log lin
   });
   const dentist = list.find((r) => r.stem === '2026-11-30-113945-schedule');
   assert.deepEqual(dentist, { stem: '2026-11-30-113945-schedule', state: 'waiting', text: 'dentist 6-7:30pm, full text' });
+});
+
+test('requestSummary says what is waiting and what was newly answered', () => {
+  const w = (stem) => ({ stem, state: 'waiting' });
+  const h = (stem) => ({ stem, state: 'handled' });
+  assert.equal(requestSummary([h('a')], ['a']).label, 'Requests');
+  assert.equal(requestSummary([w('b'), h('a')], ['a']).label, 'Requests · 1 waiting');
+  assert.equal(requestSummary([h('b'), h('a')], ['a']).label, 'Requests · 1 new answer');
+  assert.equal(requestSummary([h('c'), h('b'), h('a')], ['a']).label, 'Requests · 2 new answers');
+  assert.deepEqual(requestSummary([w('c'), h('b')], []), { label: 'Requests · 1 waiting · 1 new', waiting: 1, fresh: 1 });
+});
+
+test('requestSummary calls nothing new before the phone has seen any list', () => {
+  assert.equal(requestSummary([{ stem: 'a', state: 'handled' }], null).label, 'Requests');
 });

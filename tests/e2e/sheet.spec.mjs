@@ -121,7 +121,8 @@ test.describe('block sheet', () => {
     await expect(page.locator('#day-draft')).toBeVisible();
     await openBlock(page, 'Gym – Chest and triceps');
     await expect(sheet(page).locator('.sheet-state')).toHaveText('Draft from the week plan');
-    await expect(sheet(page).locator('input')).toHaveCount(0);
+    await expect(sheet(page).locator('.sheet-body input')).toHaveCount(0);
+    await expect(sheet(page).locator('#move-form')).toBeHidden();
   });
 });
 
@@ -262,7 +263,8 @@ test.describe('gym logger', () => {
     await page.locator('#day-next').click();
     await openBlock(page, 'Gym – Chest and triceps');
     await expect(sheet(page).locator('.exercise')).toHaveCount(6);
-    await expect(sheet(page).locator('input')).toHaveCount(0);
+    await expect(sheet(page).locator('.sheet-body input')).toHaveCount(0);
+    await expect(sheet(page).locator('#move-form')).toBeHidden();
     await expect(setRow(page, 'Incline DB press', 1).locator('.prev')).toHaveText('27.5 × 10');
     await expect(sheet(page).getByRole('button', { name: 'Finish workout' })).toHaveCount(0);
   });
@@ -351,6 +353,7 @@ test.describe('cardio', () => {
     await page.locator('#day-next').click();
     await openBlock(page, 'Tempo run 30 min');
     await expect(sheet(page).locator('.target-pace')).toHaveText('5:40 /km');
-    await expect(sheet(page).locator('input')).toHaveCount(0);
+    await expect(sheet(page).locator('.sheet-body input')).toHaveCount(0);
+    await expect(sheet(page).locator('#move-form')).toBeHidden();
   });
 });

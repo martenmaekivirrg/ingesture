@@ -200,15 +200,79 @@ body {
 
 /* ---------- Schedule ---------- */
 
-.schedule { display: grid; grid-template-rows: auto 1fr auto auto auto; gap: 0.5rem; }
+.schedule { display: grid; grid-template-rows: auto auto 1fr auto auto auto auto; gap: 0.5rem; }
 
-.day-nav { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; margin: 0 -0.5rem; }
-/* Day ↔ week: one quiet pill after the arrows; pressed while the week is on screen. */
-.view-toggle {
-  min-height: 2.25rem; padding: 0 0.9rem; margin-left: 0.25rem; border: 1px solid var(--rule); border-radius: 999px;
-  background: none; color: var(--ink); font: inherit; font-size: 0.9rem; cursor: pointer;
+.day-nav { display: grid; grid-template-columns: auto 1fr auto; align-items: center; margin: 0 -0.5rem; }
+/* The Goals page has no days to step through; the arrows keep their space so the switch stays put. */
+.day-nav.no-arrows .icon-btn { visibility: hidden; }
+/* Week · Day · Goals: quieter than the tab slider above it, the pressed one ringed in ink. */
+.view-switch {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.25rem; padding: 0.2rem;
+  border: 1px solid var(--rule); border-radius: 999px; background: var(--paper-raised);
 }
-.view-toggle:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 2px; }
+.view-switch button {
+  min-height: 2.5rem; border: 1px solid transparent; border-radius: 999px; background: none;
+  color: var(--ink-soft); font: inherit; font-size: 0.9rem; cursor: pointer;
+}
+.view-switch button[aria-pressed="true"] { border-color: var(--ink); background: var(--paper); color: var(--ink); font-weight: 650; }
+.view-switch button:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 1px; }
+
+/* ---------- Goals page: this week's steps, then every goal ---------- */
+.goals-view[hidden], .request[hidden], .request-foot[hidden] { display: none; }
+.goals-view > .goals-heading:first-of-type { margin-top: 0.75rem; }
+.goal-list { list-style: none; margin: 0; padding: 0; }
+.goal-list > li + li { border-top: 1px solid var(--rule); }
+.goal summary {
+  display: grid; grid-template-columns: 1fr auto auto; align-items: baseline; gap: 0 0.75rem;
+  min-height: 3.25rem; padding: 0.65rem 0.25rem; cursor: pointer; list-style: none;
+}
+.goal summary::-webkit-details-marker { display: none; }
+/* The arrow stays on the name's row; the priority and date line runs underneath. */
+.goal summary::after { content: "›"; grid-column: 3; grid-row: 1; color: var(--ink-soft); font-size: 1.2rem; line-height: 1; }
+.goal[open] summary::after { transform: rotate(90deg); }
+.goal summary:focus-visible { outline: 2px solid var(--cobalt); outline-offset: -2px; }
+.goal-name { min-width: 0; overflow-wrap: anywhere; font-size: 1.05rem; }
+.goal-count { color: var(--ink-soft); font-size: 0.9rem; font-variant-numeric: lining-nums tabular-nums; }
+.goal-meta { grid-column: 1 / -1; color: var(--ink-soft); font-size: 0.8rem; }
+.milestones { list-style: none; margin: 0 0 0.75rem; padding: 0 0.25rem; font-size: 0.95rem; }
+.milestones li { display: grid; grid-template-columns: 1.25rem 1fr; gap: 0.5rem; padding: 0.2rem 0; }
+.milestones li::before { content: "○"; color: var(--ink-soft); }
+.milestones li[data-done="true"] { color: var(--ink-soft); }
+.milestones li[data-done="true"]::before { content: "✓"; color: var(--moss); }
+.add-goal { border-top: 1px solid var(--rule); }
+.add-goal > summary { min-height: 3.25rem; padding: 0.85rem 0.25rem; cursor: pointer; list-style: none; font-weight: 500; }
+.add-goal > summary::-webkit-details-marker { display: none; }
+.add-goal > summary:focus-visible { outline: 2px solid var(--cobalt); outline-offset: -2px; }
+.goal-form { display: grid; gap: 0.3rem; padding: 0 0.25rem 0.5rem; }
+.goal-form label { margin-top: 0.4rem; color: var(--ink-soft); font-size: 0.85rem; }
+.goal-form input, .goal-form select {
+  width: 100%; min-height: 2.75rem; padding: 0.5rem 0.65rem; border: 1px solid var(--rule); border-radius: 0.6rem;
+  background: var(--paper-raised); color: var(--ink); font: inherit; font-size: 1rem;
+}
+.goal-form input:focus-visible, .goal-form select:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 1px; }
+.goal-form .send { justify-self: end; margin-top: 0.75rem; height: 3rem; }
+.done-goals { margin-top: 1rem; }
+.done-goals > summary { min-height: 2.75rem; padding: 0.65rem 0.25rem; color: var(--ink-soft); font-size: 0.9rem; cursor: pointer; }
+.done-goals > summary:focus-visible { outline: 2px solid var(--cobalt); outline-offset: -2px; }
+
+/* What the routine could not explain, asked once, above today's blocks. */
+.why { display: grid; gap: 0.4rem; margin: 0.75rem 0 0.25rem; padding: 0.75rem 0.85rem; border: 1px solid var(--rule); border-radius: 0.9rem; background: var(--paper-raised); }
+.why[hidden] { display: none; }
+.why-heading { margin: 0; font-size: 0.95rem; font-weight: 500; }
+.why-text { margin: 0; color: var(--ink-soft); font-size: 0.9rem; overflow-wrap: anywhere; }
+.why-form { display: flex; gap: 0.5rem; }
+.why-form input {
+  flex: 1; min-width: 0; min-height: 2.75rem; padding: 0.5rem 0.65rem; border: 1px solid var(--rule); border-radius: 0.6rem;
+  background: var(--paper); color: var(--ink); font: inherit; font-size: 1rem;
+}
+.why-form input:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 1px; }
+.why-form .send { min-width: 4.5rem; height: 2.75rem; padding: 0 1rem; }
+
+.rule-list { list-style: none; margin: 0; padding: 0 0.25rem; }
+.rule-list li { display: grid; gap: 0.15rem; padding: 0.6rem 0; font-size: 0.9rem; line-height: 1.5; overflow-wrap: anywhere; }
+.rule-list li + li { border-top: 1px solid var(--rule); }
+.rule-remove { min-height: 2.5rem; }
+.rule-note { color: var(--ink-soft); font-size: 0.8rem; }
 
 /* ---------- Week view: 7 rows, date column left, the day's blocks right ---------- */
 .week-focus { margin: 0.75rem 0 0.25rem; color: var(--ink-soft); font-size: 0.9rem; line-height: 1.5; white-space: pre-line; }
@@ -340,6 +404,25 @@ body {
 .request-text:focus-visible { outline: none; }
 .request .send { min-width: 4.5rem; height: 3.25rem; padding: 0 1rem; }
 
+/* Under the request box: what the requests came to, folded behind one quiet button. */
+.request-foot { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin: -0.25rem 0.25rem -0.25rem; }
+.request-foot:not(:has(button:not([hidden]))) { display: none; }
+.requests-toggle {
+  min-height: 2.75rem; padding: 0 0.5rem; border: 0; border-radius: 999px; background: none;
+  color: var(--ink-soft); font: inherit; font-size: 0.85rem; cursor: pointer;
+}
+.requests-toggle[hidden] { display: none; }
+.requests-toggle::after { content: " ▾"; }
+.requests-toggle[aria-expanded="true"]::after { content: " ▴"; }
+.requests-toggle:focus-visible { outline: 2px solid var(--cobalt); outline-offset: -2px; }
+.replan {
+  min-height: 2.5rem; margin-left: auto; padding: 0 1rem; border: 1px solid var(--rule); border-radius: 999px;
+  background: none; color: var(--ink); font: inherit; font-size: 0.85rem; cursor: pointer;
+}
+.replan:disabled { color: var(--ink-soft); cursor: default; }
+.replan:focus-visible { outline: 2px solid var(--cobalt); outline-offset: -2px; }
+#request-status { max-height: 40dvh; overflow-y: auto; margin-top: 0; }
+
 /* What happened to the last few requests: waiting in the inbox, or handled and what changed. */
 .request-status { margin: 0.25rem 0.5rem 0; }
 .request-status-heading { margin: 0 0 0.2rem; font-size: 0.8rem; font-weight: 500; color: var(--ink-soft); }
@@ -380,6 +463,19 @@ body {
 .sheet-kind, .sheet-state { grid-column: 1 / -1; margin: 0.3rem 0 0; font-size: 0.9rem; color: var(--ink-soft); }
 .sheet-kind[hidden], .sheet-time[hidden] { display: none; }
 .sheet-state[data-state="done"] { color: var(--moss); }
+/* Move: a new start time; the block keeps its length. */
+.sheet-move { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; margin-top: 0.9rem; }
+.sheet-move[hidden] { display: none; }
+.sheet-move label { color: var(--ink-soft); font-size: 0.9rem; }
+.sheet-move input {
+  min-height: 2.75rem; padding: 0.4rem 0.65rem; border: 1px solid var(--rule); border-radius: 0.6rem;
+  background: var(--paper-raised); color: var(--ink); font: inherit; font-size: 1rem;
+}
+.sheet-move input:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 1px; }
+.sheet-move .send { min-width: 5rem; height: 2.75rem; margin-left: auto; }
+.sheet-move-error { flex-basis: 100%; margin: 0; color: var(--accent); font-size: 0.85rem; }
+.sheet-move-error:empty { display: none; }
+.item[data-moved="true"] .time { text-decoration: underline dotted; text-underline-offset: 0.25em; }
 .sheet-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin-top: 1rem; }
 .sheet-body:empty { display: none; }
 .sheet-foot { flex: none; padding-top: 0.75rem; border-top: 1px solid var(--rule); }

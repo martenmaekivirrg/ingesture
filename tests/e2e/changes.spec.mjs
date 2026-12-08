@@ -1,0 +1,140 @@
+// Skip and Move: the screen changes at once, and one request follows a minute after the last tap.
+import { test, expect } from '@playwright/test';
+
+const SETTINGS = { owner: 'martenmaekivirrg', repo: 'm6nsa-vault', branch: 'main', token: 'test-token' };
+const CONTENTS = '/repos/martenmaekivirrg/m6nsa-vault/contents/';
+const DAY = 'schedule/2026/11-Nov/2026-11-28.md';
+const FILE = [
+  '---', 'date: 2026-11-28', 'revision: 2', '---',
+  '- [ ] 09:00–09:30 Breakfast %%id:e1 routine:meal-prep%%',
+  '- [ ] 17:00–18:00 Essay writing %%id:e2 goal:"Cambridge test"%%',
+  '- [ ] 20:00–20:30 Reading %%id:e3 routine:reading%%',
+  '',
+].join('\n');
+
+async function mockRepo(page, files) {
+  const puts = [];
+  await page.route('https://api.github.com/**', async (route) => {
+    const req = route.request();
+    const path = decodeURIComponent(new URL(req.url()).pathname.slice(CONTENTS.length));
+    if (req.method() === 'PUT') {
+      const text = Buffer.from(JSON.parse(req.postData()).content, 'base64').toString('utf8');
+      puts.push({ path, text });
+      files[path] = text;
+      await route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ content: { path } }) });
+      return;
+    }
+    if (files[path] === undefined) { await route.fulfill({ status: 404, contentType: 'application/json', body: '{"message":"Not Found"}' }); return; }
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ path, sha: 's', encoding: 'base64', content: Buffer.from(files[path], 'utf8').toString('base64') }) });
+  });
+  return puts;
+}
+
+const requestsIn = (puts) => puts.filter((p) => p.path.startsWith('schedule/inbox/'));
+const row = (page, id) => page.locator(`li[data-id="${id}"]`);
+
+async function open(page) {
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Schedule' }).click();
+  await expect(page.locator('#schedule-items li')).toHaveCount(3);
+}
+
+async function move(page, title, to) {
+  await page.getByRole('button', { name: `Open ${title}` }).click();
+  await page.fill('#move-start', to);
+  await page.click('#move-send');
+}
+
+test.beforeEach(async ({ page, context }) => {
+  await context.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
+  await page.clock.install({ time: new Date('2026-11-28T10:00:00Z') }); // 12:00 in Tallinn
+  await page.addInitScript((s) => localStorage.setItem('ingesture.settings', JSON.stringify(s)), SETTINGS);
+});
+
+test('a skip of a block still ahead sends one request a minute later', async ({ page }) => {
+  const puts = await mockRepo(page, { [DAY]: FILE });
+  await open(page);
+  await row(page, 'e2').locator('.skip').click();
+  await page.fill('li[data-id="e2"] .reason', 'headache');
+  await page.clock.runFor(30000);
+  expect(requestsIn(puts)).toEqual([]);
+  await page.clock.runFor(31000);
+  await expect.poll(() => requestsIn(puts).length).toBe(1);
+  expect(requestsIn(puts)[0].text).toContain('changed in the app today: skipped "Essay writing" (17:00), reason: headache. Rebuild the rest of today.');
+  // The day file had the skip before the routine was asked.
+  expect(puts[0].path).toBe(DAY);
+  await page.clock.runFor(120000);
+  expect(requestsIn(puts)).toHaveLength(1);
+});
+
+test('taking the skip back within the minute sends nothing', async ({ page }) => {
+  const puts = await mockRepo(page, { [DAY]: FILE });
+  await open(page);
+  await row(page, 'e2').locator('.skip').click();
+  await page.clock.runFor(10000);
+  await row(page, 'e2').locator('.skip').click();
+  await page.clock.runFor(120000);
+  expect(requestsIn(puts)).toEqual([]);
+});
+
+test('a skip of a block that has ended only records it', async ({ page }) => {
+  const puts = await mockRepo(page, { [DAY]: FILE });
+  await open(page);
+  await row(page, 'e1').locator('.skip').click();
+  await page.clock.runFor(120000);
+  expect(requestsIn(puts)).toEqual([]);
+});
+
+test('Move shows the new time at once and goes with the skip in one request', async ({ page }) => {
+  const puts = await mockRepo(page, { [DAY]: FILE });
+  await open(page);
+  await move(page, 'Essay writing', '18:30');
+  await expect(page.locator('#block-sheet')).toBeHidden();
+  await expect(row(page, 'e2')).toContainText('18:30–19:30');
+  await expect(row(page, 'e2')).toHaveAttribute('data-moved', 'true');
+  expect(requestsIn(puts)).toEqual([]);
+  await row(page, 'e3').locator('.skip').click();
+  await page.clock.runFor(61000);
+  await expect.poll(() => requestsIn(puts).length).toBe(1);
+  expect(requestsIn(puts)[0].text).toContain('moved "Essay writing" from 17:00 to 18:30; skipped "Reading" (20:00).');
+  await expect(row(page, 'e2')).toContainText('18:30–19:30'); // until the routine has rewritten the day
+});
+
+test('a move that would pass midnight is refused', async ({ page }) => {
+  const puts = await mockRepo(page, { [DAY]: FILE });
+  await open(page);
+  await move(page, 'Essay writing', '23:30');
+  await expect(page.locator('#move-error')).toHaveText('That does not fit before midnight.');
+  await expect(page.locator('#block-sheet')).toBeVisible();
+  await page.clock.runFor(120000);
+  expect(requestsIn(puts)).toEqual([]);
+});
+
+test('an ended block cannot be moved', async ({ page }) => {
+  await mockRepo(page, { [DAY]: FILE });
+  await open(page);
+  await page.getByRole('button', { name: 'Open Breakfast' }).click();
+  await expect(page.locator('#move-form')).toBeHidden();
+});
+
+test('putting the app away sends at once', async ({ page }) => {
+  const puts = await mockRepo(page, { [DAY]: FILE });
+  await open(page);
+  await row(page, 'e2').locator('.skip').click();
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect.poll(() => requestsIn(puts).length).toBe(1);
+});
+
+test('a change not sent before a reload is sent after it', async ({ page }) => {
+  const puts = await mockRepo(page, { [DAY]: FILE });
+  await open(page);
+  await row(page, 'e2').locator('.skip').click();
+  await page.clock.runFor(5000);
+  await page.reload();
+  await open(page);
+  await page.clock.runFor(61000);
+  await expect.poll(() => requestsIn(puts).length).toBe(1);
+});

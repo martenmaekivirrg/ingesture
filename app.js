@@ -218,12 +218,13 @@ const scheduleTab = createScheduleTab({
   getSettings: () => settings,
   fetchFn: (u, i) => fetch(u, i),
   setStatus: (text, kind) => setStatus(text, kind, 'schedule'),
-  enqueueRequest: (text) => enqueueRequest(text, 'schedule'),
+  enqueueRequest: (text, onQueued) => enqueueRequest(text, 'schedule', onQueued),
 });
 
 // A Schedule request, from the Schedule tab or from the Review list's decisions (Ask tab).
-async function enqueueRequest(text, tab) {
+async function enqueueRequest(text, tab, onQueued) {
   await enqueue(store, { date: new Date(), source: 'schedule', text }, undefined, { folder: 'schedule/inbox', kind: 'schedule' });
+  onQueued?.(); // stored on the phone now: sent later even if the app closes
   setStatus('Sending…', '', tab);
   await sendQueued();
 }

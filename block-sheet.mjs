@@ -426,8 +426,17 @@ export function createBlockSheet(deps) {
   const el = {
     time: q('.sheet-time'), title: q('#block-sheet-title'), kind: q('.sheet-kind'), state: q('.sheet-state'),
     body: q('.sheet-body'), foot: q('.sheet-foot'), close: q('.sheet-close'),
+    move: q('#move-form'), moveStart: q('#move-start'), moveError: q('#move-error'),
   };
   let opened = 0; // only the newest open may draw its body
+  let onMove = null; // given for a block that can still be moved
+
+  el.move.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const error = onMove?.(el.moveStart.value);
+    if (error) el.moveError.textContent = error;
+    else dialog.close();
+  });
 
   // Back on the phone closes the sheet instead of leaving the app: opening adds a history entry.
   // Closing it another way steps back over that entry; that step's popstate must not close a sheet
@@ -453,6 +462,10 @@ export function createBlockSheet(deps) {
     el.kind.hidden = !el.kind.textContent;
     el.state.textContent = stateLine(ctx);
     el.state.dataset.state = ctx.draft ? 'draft' : ctx.state;
+    onMove = ctx.onMove ?? null;
+    el.move.hidden = !onMove;
+    el.moveStart.value = item.start ?? '';
+    el.moveError.textContent = '';
     el.body.replaceChildren();
     el.foot.replaceChildren();
     el.foot.hidden = true;

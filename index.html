@@ -79,17 +79,67 @@
         <button id="day-next" class="icon-btn" type="button" aria-label="Next day">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 6 6 6-6 6"/></svg>
         </button>
-        <button id="view-toggle" class="view-toggle" type="button" aria-pressed="false">Week</button>
       </nav>
 
+      <div class="view-switch" role="group" aria-label="View">
+        <button type="button" data-view="week" aria-pressed="false">Week</button>
+        <button type="button" data-view="day" aria-pressed="true">Day</button>
+        <button type="button" data-view="goals" aria-pressed="false">Goals</button>
+      </div>
+
       <div id="day-body" class="day-body">
+        <section id="why" class="why" aria-labelledby="why-heading" hidden>
+          <h3 id="why-heading" class="why-heading"></h3>
+          <p id="why-text" class="why-text"></p>
+          <form id="why-form" class="why-form">
+            <label class="visually-hidden" for="why-answer">Your reason</label>
+            <input id="why-answer" type="text" maxlength="200" autocomplete="off" placeholder="Your reason…">
+            <button id="why-send" class="send" type="submit" disabled>Send</button>
+          </form>
+          <button id="why-later" class="text-btn" type="button">Not now</button>
+        </section>
         <p id="week-focus" class="week-focus" hidden></p>
         <ul id="week-days" class="week-days" aria-label="Week" hidden></ul>
-        <p id="day-draft" class="day-draft" hidden>Draft from the week plan. Planned in full that morning.</p>
+        <p id="day-draft" class="day-draft" hidden>Draft from the week plan. Not planned in full yet.</p>
         <p id="day-empty" class="day-empty" hidden>No schedule yet — it is made at 06:30.</p>
         <ul id="schedule-items" class="items" aria-label="Schedule"></ul>
-        <h3 id="goals-heading" class="goals-heading" hidden>Goals</h3>
-        <ul id="goal-items" class="items" aria-labelledby="goals-heading"></ul>
+        <div id="goals-view" class="goals-view" hidden>
+          <h3 id="goals-heading" class="goals-heading" hidden>Due this week</h3>
+          <ul id="goal-items" class="items" aria-labelledby="goals-heading"></ul>
+          <h3 id="all-goals-heading" class="goals-heading" hidden>All goals</h3>
+          <ul id="all-goals" class="goal-list" aria-labelledby="all-goals-heading"></ul>
+          <p id="goals-none" class="day-empty" hidden>No goals yet.</p>
+          <details id="add-goal" class="add-goal">
+            <summary>+ Add goal</summary>
+            <form id="goal-form" class="goal-form" novalidate>
+              <label for="goal-name">Goal</label>
+              <input id="goal-name" type="text" maxlength="80" autocomplete="off" required>
+              <label for="goal-deadline">Deadline (optional)</label>
+              <input id="goal-deadline" type="date">
+              <label for="goal-priority">Priority, 5 is highest</label>
+              <select id="goal-priority">
+                <option value="1">1</option>
+                <option value="1.5">1.5</option>
+                <option value="2">2</option>
+                <option value="2.5">2.5</option>
+                <option value="3" selected>3</option>
+                <option value="3.5">3.5</option>
+                <option value="4">4</option>
+                <option value="4.5">4.5</option>
+                <option value="5">5</option>
+              </select>
+              <button class="send" type="submit">Add goal</button>
+            </form>
+          </details>
+          <details id="done-goals" class="done-goals" hidden>
+            <summary></summary>
+            <ul id="done-goal-list" class="goal-list"></ul>
+          </details>
+          <details id="rules" class="done-goals rules" hidden>
+            <summary></summary>
+            <ul id="rule-list" class="rule-list"></ul>
+          </details>
+        </div>
         <p id="day-notes" class="day-notes" hidden></p>
         <section id="evening" class="evening" aria-labelledby="evening-heading" hidden>
           <h3 id="evening-heading" class="evening-heading">How was today?</h3>
@@ -113,8 +163,12 @@
         <button id="schedule-send" class="send" type="button" disabled>Send</button>
       </div>
 
-      <section id="request-status" class="request-status" aria-labelledby="request-status-heading" hidden>
-        <h3 id="request-status-heading" class="request-status-heading">Recent requests</h3>
+      <div id="request-foot" class="request-foot">
+        <button id="requests-toggle" class="requests-toggle" type="button" aria-expanded="false" aria-controls="request-status" hidden></button>
+        <button id="replan" class="replan" type="button" title="Read my calendar again and rebuild the plan">Re-plan</button>
+      </div>
+
+      <section id="request-status" class="request-status" aria-label="Recent requests" hidden>
         <ul id="request-list" class="request-list"></ul>
       </section>
     </section>
@@ -169,6 +223,12 @@
         <p class="sheet-kind"></p>
         <p class="sheet-state"></p>
       </header>
+      <form id="move-form" class="sheet-move" hidden>
+        <label for="move-start">Start</label>
+        <input id="move-start" type="time" required>
+        <button id="move-send" class="send" type="submit">Move</button>
+        <p id="move-error" class="sheet-move-error" role="alert"></p>
+      </form>
       <div class="sheet-body"></div>
       <footer class="sheet-foot" hidden></footer>
     </div>

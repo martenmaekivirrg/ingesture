@@ -69,6 +69,7 @@ async function openSchedule(page) {
 }
 
 const row = (page, id) => page.locator(`li[data-id="${id}"]`);
+const view = (page, name) => page.locator(`.view-switch [data-view="${name}"]`);
 const ticks = async (page, day = '2026-11-28') => JSON.parse(await page.evaluate((d) => localStorage.getItem(`ingesture.ticks.${d}`), day));
 
 test.beforeEach(async ({ page, context }) => {
@@ -84,7 +85,7 @@ test("tab switch shows today's schedule from the year/month folder", async ({ pa
   await expect(page.locator('#tab-ingest')).toBeHidden();
   await expect(page.locator('#day-label')).toHaveText('Today · Sat 28.11');
   await expect(page.locator('#schedule-items li')).toHaveCount(3);
-  await expect(page.locator('#goal-items li.item')).toHaveCount(1);
+  await expect(page.locator('#goals-view')).toBeHidden();
   await expect(page.getByRole('checkbox', { name: /Dinner/ })).toBeChecked();
   await expect(page.getByRole('checkbox', { name: /Essay writing/ })).not.toBeChecked(); // 17:00, still ahead
   await expect(row(page, 'e3')).toHaveAttribute('data-state', 'skipped');
@@ -104,6 +105,7 @@ test('a block that has ended counts as done without a tick', async ({ page }) =>
   await expect(row(page, 'e1')).toHaveAttribute('data-state', 'done');
   await expect(page.getByRole('checkbox', { name: /Essay writing/ })).toBeChecked();
   await expect(row(page, 'e3')).toHaveAttribute('data-state', 'skipped'); // a skip stays a skip
+  await view(page, 'goals').click();
   await expect(row(page, 't1')).toHaveAttribute('data-state', 'open'); // goals never tick themselves
 });
 
@@ -177,6 +179,7 @@ test('no requests hides the request list', async ({ page }) => {
   await expect(page.locator('#schedule-items li')).toHaveCount(3);
   await expect.poll(() => log.gets).toContain('schedule/log.md');
   await expect(page.locator('#request-status')).toBeHidden();
+  await expect(page.locator('#requests-toggle')).toBeHidden();
 });
 
 test('an offline request is queued', async ({ page, context }) => {
@@ -270,6 +273,7 @@ test('a skip made offline stays on the phone and is saved when back online', asy
 test('a change not saved yet is still there after a reload, and is saved then', async ({ page }) => {
   await mockRepo(page, { [DAY]: { text: FIXTURE, sha: 'sha-1' } });
   await openSchedule(page);
+  await view(page, 'goals').click();
   await expect(page.locator('#goal-items li.item')).toHaveCount(1);
   await offline(page);
   await page.getByRole('checkbox', { name: /Cambridge mock test/ }).click();
@@ -277,6 +281,7 @@ test('a change not saved yet is still there after a reload, and is saved then', 
   await page.unroute('https://api.github.com/**');
   const log = await mockRepo(page, { [DAY]: { text: FIXTURE, sha: 'sha-1' } });
   await page.reload();
+  await view(page, 'goals').click();
   await expect(page.getByRole('checkbox', { name: /Cambridge mock test/ })).toBeChecked();
   await expect(page.locator('#schedule-status')).toHaveText('✓ saved');
   expect(log.puts[0].text).toContain('- [x] Cambridge mock test');
@@ -288,6 +293,7 @@ test('sha conflict re-applies the changes and reports missing items', async ({ p
   });
   await openSchedule(page);
   await page.getByRole('checkbox', { name: /Essay writing/ }).click();
+  await view(page, 'goals').click();
   await page.getByRole('checkbox', { name: /Cambridge mock test/ }).click();
   await expect(page.locator('#schedule-status')).toHaveText(
     'Saved. The schedule changed meanwhile; these were no longer in it: 17:00–18:00 Essay writing (Cambridge) · 2×25',
@@ -298,6 +304,7 @@ test('sha conflict re-applies the changes and reports missing items', async ({ p
   expect(log.puts[1].text).toContain('revision: 3');
   expect(log.puts[1].text).toContain('- [x] Cambridge mock test');
   expect(log.puts[1].text).not.toContain('Essay writing');
+  await view(page, 'day').click();
   await expect(page.locator('#schedule-items li')).toHaveCount(2);
 });
 
@@ -310,6 +317,7 @@ test("a goal's milestones are shown once, under the goal's name", async ({ page 
   const text = FIXTURE.replace(/^- \[ \] Cambridge mock test.*$/m, goals);
   await mockRepo(page, { [DAY]: { text, sha: 'sha-1' } });
   await openSchedule(page);
+  await view(page, 'goals').click();
   await expect(page.locator('#goal-items li.item')).toHaveCount(3);
   await expect(page.locator('#goal-items .goal-group')).toHaveText(['Refine stretching routine']);
   await expect(page.locator('#goal-items .skip')).toHaveCount(0);
@@ -443,14 +451,18 @@ test('the request list keeps refreshing after a failed check while a request wai
   await expect(page.locator('#request-list li').first()).toHaveAttribute('data-state', 'waiting');
   // The next check fails (GitHub hiccup)…
   await page.route('**/contents/schedule/log.md*', (r) => r.fulfill({ status: 500, body: '{}' }), { times: 1 });
-  await page.clock.runFor(61000);
+  await page.clock.runFor(8500); // a request that just started waiting is checked every 8 s
   await expect.poll(() => log.gets.filter((p) => p === 'schedule/inbox').length).toBe(2);
   // …meanwhile the routine handles the request; the check after that still comes and shows it.
   delete files['schedule/inbox/2026-11-28-113000-schedule.md'];
   files['schedule/log.md'] = { text: `${SCHEDULE_LOG}- 2026-11-28 11:35 request → [[2026-11-28]] rev 4: 2026-11-28-113000-schedule "no gym today" → Gym skipped\n`, sha: 'sha-log2' };
-  await page.clock.runFor(61000);
+  files[DAY] = { text: WITHOUT_E1, sha: 'sha-3' };
+  await expect(page.locator('#schedule-items li')).toHaveCount(3);
+  await page.clock.runFor(8500);
   await expect(page.locator('#request-list li').first()).toHaveAttribute('data-state', 'handled');
   await expect(page.locator('#request-list li').first()).toContainText('Gym skipped');
+  // The day on screen is read again by itself once the request is handled.
+  await expect(page.locator('#schedule-items li')).toHaveCount(2);
 });
 
 // ---------- week view (stage 3) ----------
@@ -476,9 +488,9 @@ test.describe('week view', () => {
   test('shows 7 days from the day files and the plan', async ({ page }) => {
     await mockRepo(page, weekFiles());
     await openSchedule(page);
-    await page.locator('#view-toggle').click();
+    await view(page, 'week').click();
     await expect(page.locator('#day-label')).toHaveText('Week 50 · 7–13 Dec');
-    await expect(page.locator('#view-toggle')).toHaveText('Day');
+    await expect(view(page, 'week')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('.week-day')).toHaveCount(7);
     await expect(card(page, '2026-12-07')).toHaveAttribute('data-source', 'file');
     await expect(card(page, '2026-12-07').locator('.week-item[data-state="skipped"]')).toHaveText(/Gym – Legs/);
@@ -494,7 +506,7 @@ test.describe('week view', () => {
   test('a day with neither a file nor a plan section shows Not planned', async ({ page }) => {
     await mockRepo(page, weekFiles());
     await openSchedule(page);
-    await page.locator('#view-toggle').click();
+    await view(page, 'week').click();
     await expect(card(page, '2026-12-10')).toHaveAttribute('data-source', 'none');
     await expect(card(page, '2026-12-10')).toContainText('Not planned');
     // Tuesday has no day file but a plan section: the draft shows even though it is past.
@@ -504,18 +516,18 @@ test.describe('week view', () => {
   test('tapping a day opens it in the day view', async ({ page }) => {
     await mockRepo(page, weekFiles());
     await openSchedule(page);
-    await page.locator('#view-toggle').click();
+    await view(page, 'week').click();
     await card(page, '2026-12-07').click();
     await expect(page.locator('#day-label')).toHaveText('Mon 7.12');
     await expect(page.locator('#week-days')).toBeHidden();
-    await expect(page.locator('#view-toggle')).toHaveText('Week');
+    await expect(view(page, 'day')).toHaveAttribute('aria-pressed', 'true');
     await expect(row(page, 'e2')).toHaveAttribute('data-state', 'skipped');
   });
 
   test('the arrows move by a week', async ({ page }) => {
     const log = await mockRepo(page, weekFiles());
     await openSchedule(page);
-    await page.locator('#view-toggle').click();
+    await view(page, 'week').click();
     await page.locator('#day-next').click();
     await expect(page.locator('#day-label')).toHaveText('Week 51 · 14–20 Dec');
     expect(log.gets).toContain('schedule/weeks/2026-W51-plan.md');
@@ -527,7 +539,7 @@ test.describe('week view', () => {
   test('a draft day is read only and saves nothing', async ({ page }) => {
     const log = await mockRepo(page, weekFiles());
     await openSchedule(page);
-    await page.locator('#view-toggle').click();
+    await view(page, 'week').click();
     await card(page, '2026-12-13').click();
     await expect(page.locator('#day-label')).toHaveText('Tomorrow · Sun 13.12');
     await expect(page.locator('#day-draft')).toBeVisible();
@@ -539,14 +551,235 @@ test.describe('week view', () => {
     expect(log.puts).toEqual([]);
   });
 
+  // The routine plans the whole week into day files, so a later day shows its real blocks.
+  const SUN = 'schedule/2026/12-Dec/2026-12-13.md';
+  const SUN_FILE = '---\ndate: 2026-12-13\nrevision: 1\nplanned: 2026-12-07\n---\n- [ ] 12:00–13:00 Linear algebra: lecture 2 %%id:e1 goal:"Try CS50 and linear algebra"%%\n- [-] 15:00–15:30 Stretching %%id:e2 routine:stretching skip:"away"%%\n\n## Goals\n- [ ] Mock test · due 2026-12-13 %%id:t1 goal:"Cambridge test"%%\n';
+
+  test('a later day with a day file shows the file, read only', async ({ page }) => {
+    const log = await mockRepo(page, weekFiles({ [SUN]: { text: SUN_FILE, sha: 'sha-sun' } }));
+    await openSchedule(page);
+    await view(page, 'week').click();
+    await expect(card(page, '2026-12-13')).toHaveAttribute('data-source', 'file');
+    await expect(card(page, '2026-12-13')).toContainText('Linear algebra: lecture 2');
+    await expect(card(page, '2026-12-13')).not.toContainText('draft');
+    await card(page, '2026-12-13').click();
+    await expect(page.locator('#day-label')).toHaveText('Tomorrow · Sun 13.12');
+    await expect(page.locator('#day-draft')).toBeHidden();
+    await expect(page.locator('#schedule-items li')).toHaveCount(2);
+    await expect(row(page, 'e2')).toHaveAttribute('data-state', 'skipped');
+    await expect(page.locator('#schedule-items input')).toHaveCount(0);
+    await expect(page.locator('#schedule-items .skip')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Open Linear algebra: lecture 2' }).click();
+    await expect(page.locator('#block-sheet .sheet-body input')).toHaveCount(0);
+    await expect(page.locator('#move-form')).toBeHidden();
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(1500);
+    expect(log.puts).toEqual([]);
+  });
+
   test('a missing plan file is not an error', async ({ page }) => {
     const files = weekFiles();
     delete files[PLAN_PATH];
     await mockRepo(page, files);
     await openSchedule(page);
-    await page.locator('#view-toggle').click();
+    await view(page, 'week').click();
     await expect(card(page, '2026-12-07')).toHaveAttribute('data-source', 'file');
     await expect(card(page, '2026-12-13')).toContainText('Not planned');
     await expect(page.locator('#schedule-status')).toHaveText('');
+  });
+});
+
+// ---------- requests fold behind one button ----------
+test.describe('requests button', () => {
+  const files = () => ({
+    [DAY]: { text: FIXTURE, sha: 'sha-1' },
+    'schedule/log.md': { text: SCHEDULE_LOG, sha: 'sha-log' },
+    'schedule/inbox/2026-11-28-113000-schedule.md': { text: INBOX_REQUEST, sha: 'sha-req' },
+  });
+
+  test('the list is closed until the button is tapped', async ({ page }) => {
+    await mockRepo(page, files());
+    await openSchedule(page);
+    const button = page.locator('#requests-toggle');
+    await expect(button).toHaveText('Requests · 1 waiting');
+    await expect(button).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.locator('#request-status')).toBeHidden();
+    await button.click();
+    await expect(button).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.locator('#request-list li')).toHaveCount(2);
+    await expect(page.locator('#request-list li').first()).toBeVisible();
+    await button.click();
+    await expect(page.locator('#request-status')).toBeHidden();
+  });
+
+  test('an answer that arrives while closed is announced, and opening clears it', async ({ page }) => {
+    await page.clock.install({ time: new Date('2026-11-28T10:00:00Z') });
+    const repo = files();
+    await mockRepo(page, repo);
+    await openSchedule(page);
+    const button = page.locator('#requests-toggle');
+    await expect(button).toHaveText('Requests · 1 waiting');
+    delete repo['schedule/inbox/2026-11-28-113000-schedule.md'];
+    repo['schedule/log.md'] = { text: `${SCHEDULE_LOG}- 2026-11-28 11:35 request → [[2026-11-28]] rev 4: 2026-11-28-113000-schedule "no gym today" → Gym skipped\n`, sha: 'sha-log2' };
+    await page.clock.runFor(61000);
+    await expect(button).toHaveText('Requests · 1 new answer');
+    await button.click();
+    await expect(button).toHaveText('Requests');
+  });
+});
+
+// ---------- Week | Day | Goals ----------
+const goalNote = (status, deadline, priority, milestones = '') =>
+  `---\ntype: goal\nstatus: ${status}\ndeadline: ${deadline}\npriority: ${priority}\n---\n\n## Why\n- x\n\n## Milestones\n${milestones}\n## Notes\n`;
+const GOALS = {
+  'goals/Cambridge test.md': { text: goalNote('active', '2027-03-21', 'high', '- [x] Take a mock %% source: a %%\n- [ ] Get feedback · due 2026-12-13\n'), sha: 'g1' },
+  'goals/100 km bike ride.md': { text: goalNote('active', '2027-08-28', 'normal'), sha: 'g2' },
+  'goals/Refine stretching.md': { text: goalNote('done', '2026-12-06', 'normal', '- [x] Done it\n'), sha: 'g3' },
+};
+
+test.describe('goals view', () => {
+  test('the switch has Week, Day and Goals, and Day starts pressed', async ({ page }) => {
+    await mockRepo(page, { [DAY]: { text: FIXTURE, sha: 'sha-1' }, ...GOALS });
+    await openSchedule(page);
+    await expect(page.locator('.view-switch button')).toHaveText(['Week', 'Day', 'Goals']);
+    await expect(view(page, 'day')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#goals-view')).toBeHidden();
+    await expect(page.locator('#goal-items li')).toHaveCount(0);
+  });
+
+  test('shows this week\'s steps and every goal, without arrows or the request box', async ({ page }) => {
+    await mockRepo(page, { [DAY]: { text: FIXTURE, sha: 'sha-1' }, ...GOALS });
+    await openSchedule(page);
+    await view(page, 'goals').click();
+    await expect(page.locator('#day-label')).toHaveText('Goals');
+    await expect(page.locator('#day-prev')).toBeHidden();
+    await expect(page.locator('#day-next')).toBeHidden();
+    await expect(page.locator('#tab-schedule .request')).toBeHidden();
+    await expect(page.locator('#request-foot')).toBeHidden();
+    await expect(page.locator('#schedule-items li')).toHaveCount(0);
+    await expect(page.locator('#goals-heading')).toHaveText('Due this week');
+    await expect(page.locator('#goal-items li.item')).toHaveCount(1);
+    const cards = page.locator('#all-goals details.goal');
+    await expect(cards).toHaveCount(2);
+    await expect(cards.nth(0)).toHaveAttribute('data-goal', 'Cambridge test');
+    await expect(cards.nth(0).locator('summary')).toContainText('1/2');
+    await expect(cards.nth(0).locator('summary')).toContainText('due 21.3.2027');
+    await expect(cards.nth(1)).toHaveAttribute('data-goal', '100 km bike ride');
+    await expect(cards.nth(0).locator('.milestones li').first()).toBeHidden();
+    await cards.nth(0).locator('summary').click();
+    await expect(cards.nth(0).locator('.milestones li')).toHaveText(['Take a mock', 'Get feedback · due 13.12']);
+    await expect(cards.nth(0).locator('.milestones input')).toHaveCount(0);
+    await expect(page.locator('#done-goals summary').first()).toHaveText('Finished (1)');
+    await expect(page.locator('#done-goals details.goal').first()).toBeHidden();
+  });
+
+  test('a step ticked on the Goals page is saved into today\'s file, and an open goal stays open', async ({ page }) => {
+    const log = await mockRepo(page, { [DAY]: { text: FIXTURE, sha: 'sha-1' }, ...GOALS });
+    await openSchedule(page);
+    await view(page, 'goals').click();
+    const card0 = page.locator('#all-goals details.goal').first();
+    await card0.locator('summary').click();
+    await page.getByRole('checkbox', { name: /Cambridge mock test/ }).click();
+    await expect(page.locator('#schedule-status')).toHaveText('✓ saved');
+    expect(log.puts[0].path).toBe(DAY);
+    expect(log.puts[0].text).toContain('- [x] Cambridge mock test');
+    await expect(card0).toHaveAttribute('open', '');
+  });
+
+  test('another day is still on screen after a look at Goals', async ({ page }) => {
+    await mockRepo(page, { [DAY]: { text: FIXTURE, sha: 'sha-1' }, ...GOALS });
+    await openSchedule(page);
+    await page.getByRole('button', { name: 'Next day' }).click();
+    await expect(page.locator('#day-label')).toHaveText('Tomorrow · Sun 29.11');
+    await view(page, 'goals').click();
+    await expect(page.locator('#goal-items li.item')).toHaveCount(1);
+    await view(page, 'day').click();
+    await expect(page.locator('#day-label')).toHaveText('Tomorrow · Sun 29.11');
+    await expect(page.locator('#tab-schedule .request')).toBeVisible();
+    await expect(page.locator('#day-prev')).toBeVisible();
+  });
+
+  test('no goal notes shows No goals yet, and offline keeps the last list', async ({ page }) => {
+    await mockRepo(page, { [DAY]: { text: FIXTURE, sha: 'sha-1' } });
+    await openSchedule(page);
+    await view(page, 'goals').click();
+    await expect(page.locator('#goals-none')).toHaveText('No goals yet.');
+    await page.unroute('https://api.github.com/**');
+    await mockRepo(page, { [DAY]: { text: FIXTURE, sha: 'sha-1' }, ...GOALS });
+    await view(page, 'day').click();
+    await view(page, 'goals').click();
+    await expect(page.locator('#all-goals details.goal')).toHaveCount(2);
+    await offline(page);
+    await view(page, 'day').click();
+    await view(page, 'goals').click();
+    await expect(page.locator('#schedule-status')).toHaveText(/^Offline/);
+    await expect(page.locator('#all-goals details.goal')).toHaveCount(2);
+  });
+});
+
+// ---------- add a goal ----------
+test('Add goal sends one request and closes the form', async ({ page }) => {
+  const log = await mockRepo(page, { [DAY]: { text: FIXTURE, sha: 'sha-1' } });
+  await openSchedule(page);
+  await view(page, 'goals').click();
+  await expect(page.locator('#goal-name')).toBeHidden();
+  await page.getByText('+ Add goal').click();
+  await expect(page.locator('#goal-priority')).toHaveValue('3');
+  await page.locator('#goal-form button').click(); // no name: nothing is sent
+  expect(log.puts).toHaveLength(0);
+  await page.locator('#goal-name').fill('Learn to swim');
+  await page.locator('#goal-deadline').fill('2027-06-01');
+  await page.locator('#goal-priority').selectOption('4');
+  await page.locator('#goal-form button').click();
+  await expect(page.locator('#schedule-status')).toHaveText('✓ sent — the schedule updates in a few minutes');
+  expect(log.puts).toHaveLength(1);
+  expect(log.puts[0].path).toMatch(/^schedule\/inbox\/\d{4}-\d{2}-\d{2}-\d{6}-schedule\.md$/);
+  expect(log.puts[0].text).toContain('add a goal: Learn to swim; deadline 2027-06-01; priority 4 of 5');
+  await expect(page.locator('#goal-name')).toBeHidden();
+  await page.getByText('+ Add goal').click();
+  await expect(page.locator('#goal-name')).toHaveValue('');
+});
+
+// ---------- Re-plan ----------
+test.describe('Re-plan button', () => {
+  test('sends one calendar re-plan request and leaves the request box alone', async ({ page }) => {
+    const log = await mockRepo(page, { [DAY]: { text: FIXTURE, sha: 'sha-1' } });
+    await openSchedule(page);
+    await page.fill('#schedule-text', 'half-typed thought');
+    await page.getByRole('button', { name: 'Re-plan' }).click();
+    await expect(page.locator('#schedule-status')).toHaveText('✓ sent — the schedule updates in a few minutes');
+    expect(log.puts).toHaveLength(1);
+    const [put] = log.puts;
+    expect(put.path).toMatch(/^schedule\/inbox\/\d{4}-\d{2}-\d{2}-\d{6}-schedule\.md$/);
+    expect(put.body.message.startsWith('ingesture: schedule ')).toBe(true);
+    expect(put.text).toContain('re-plan from my calendar');
+    await expect(page.locator('#schedule-text')).toHaveValue('half-typed thought');
+  });
+
+  test('a second tap while it is sending does nothing', async ({ page }) => {
+    const log = await mockRepo(page, { [DAY]: { text: FIXTURE, sha: 'sha-1' } });
+    let release;
+    const held = new Promise((r) => { release = r; });
+    await page.route('https://api.github.com/**', async (route) => {
+      if (route.request().method() === 'PUT') await held;
+      await route.fallback();
+    });
+    await openSchedule(page);
+    const button = page.locator('#replan');
+    await button.click();
+    await expect(button).toBeDisabled();
+    await button.click({ force: true });
+    release();
+    await expect(button).toBeEnabled();
+    await page.waitForTimeout(500);
+    expect(log.puts).toHaveLength(1);
+  });
+
+  test('is not on the Goals page', async ({ page }) => {
+    await mockRepo(page, { [DAY]: { text: FIXTURE, sha: 'sha-1' } });
+    await openSchedule(page);
+    await expect(page.locator('#replan')).toBeVisible();
+    await view(page, 'goals').click();
+    await expect(page.locator('#replan')).toBeHidden();
   });
 });

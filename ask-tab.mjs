@@ -3,12 +3,11 @@
 // its last 10 questions (and their answers, for reading offline) in localStorage.
 
 import { getFile } from './lib/github.mjs';
-import { answerPath, parseAnswer, askState, renderAnswer, rememberQuestion } from './lib/ask.mjs';
+import { answerPath, parseAnswer, askState, renderAnswer, rememberQuestion, askCheckMs } from './lib/ask.mjs';
 import { reviewPath, reviewWeeks, parseReview, decisionsText } from './lib/review.mjs';
 import { todayTallinn } from './lib/schedule.mjs';
 
 const ASK_KEY = 'ingesture.ask';
-const CHECK_MS = 60000; // the filing routine takes a few minutes; check once a minute while one waits
 
 export const ASK_COPY = {
   sent: '✓ asked — the answer comes in a few minutes',
@@ -137,7 +136,8 @@ export function createAskTab({ root, sheet, getSettings, fetchFn, setStatus, enq
     } finally {
       checking = false;
       draw();
-      if (waitingEntries().length) timer = setTimeout(() => { if (visible()) check(); }, CHECK_MS);
+      const waiting = waitingEntries();
+      if (waiting.length) timer = setTimeout(() => { if (visible()) check(); }, askCheckMs(waiting, Date.now()));
     }
   }
 

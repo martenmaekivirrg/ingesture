@@ -48,10 +48,10 @@ test('parseWeekPlan ignores boxed lines, lines without times and notes', () => {
   assert.equal(p.focus, '');
 });
 
-test('daySource: future days prefer the plan, today and earlier the file', () => {
+test('daySource: the day file whenever there is one, else the plan', () => {
   const today = '2026-12-09';
-  assert.equal(daySource({ day: '2026-12-10', today, hasFile: true, hasPlan: true }), 'plan');
-  assert.equal(daySource({ day: '2026-12-10', today, hasFile: true, hasPlan: false }), 'file');
+  assert.equal(daySource({ day: '2026-12-10', today, hasFile: true, hasPlan: true }), 'file');
+  assert.equal(daySource({ day: '2026-12-10', today, hasFile: false, hasPlan: true }), 'plan');
   assert.equal(daySource({ day: today, today, hasFile: true, hasPlan: true }), 'file');
   assert.equal(daySource({ day: '2026-12-07', today, hasFile: false, hasPlan: true }), 'plan');
   assert.equal(daySource({ day: '2026-12-07', today, hasFile: false, hasPlan: false }), 'none');
