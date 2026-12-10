@@ -50,6 +50,11 @@ test('buildMarkdown writes image and photo_use for photos', () => {
   assert.match(md, /\nimage: "2026-11-24-180509-photo\.jpg"\nphoto_use: show\n---\n/);
 });
 
+test('buildMarkdown names the file and keeps its original name quoted', () => {
+  const md = buildMarkdown({ date: WINTER, source: 'file', text: 'my plan', file: '2026-12-10-101500-file.pdf', fileName: '"Plan" ä.pdf' });
+  assert.match(md, /\nsource: file\nfile: "2026-12-10-101500-file.pdf"\nfile_name: "\\"Plan\\" ä.pdf"\n---\n\nmy plan\n$/);
+});
+
 test('buildMarkdown keeps Estonian letters and emoji intact', () => {
   assert.match(buildMarkdown({ date: WINTER, source: 'text', text: 'Mõte 💡', hint: 'õäöü' }), /hint: "õäöü"[\s\S]*Mõte 💡/);
 });

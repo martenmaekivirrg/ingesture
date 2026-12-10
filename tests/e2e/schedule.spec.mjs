@@ -652,11 +652,11 @@ test.describe('requests button', () => {
 });
 
 // ---------- Week | Day | Goals ----------
-const goalNote = (status, deadline, priority, milestones = '') =>
-  `---\ntype: goal\nstatus: ${status}\ndeadline: ${deadline}\npriority: ${priority}\n---\n\n## Why\n- x\n\n## Milestones\n${milestones}\n## Notes\n`;
+const goalNote = (status, deadline, priority, milestones = '', extra = '') =>
+  `---\ntype: goal\nstatus: ${status}\ndeadline: ${deadline}\npriority: ${priority}\n${extra}---\n\n## Why\n- x\n\n## Milestones\n${milestones}\n## Notes\n`;
 const GOALS = {
   'goals/Cambridge test.md': { text: goalNote('active', '2027-03-21', 'high', '- [x] Take a mock %% source: a %%\n- [ ] Get feedback · due 2026-12-13\n'), sha: 'g1' },
-  'goals/100 km bike ride.md': { text: goalNote('active', '2027-08-28', 'normal'), sha: 'g2' },
+  'goals/100 km bike ride.md': { text: goalNote('active', '2027-08-28', 'normal', '', 'plan: "[[school/Ülikoolivalik TalTech või välismaa, ja milline eriala#Kahe nädala testiplaan (10.–23. detsember)]]"\n'), sha: 'g2' },
   'goals/Refine stretching.md': { text: goalNote('done', '2026-12-06', 'normal', '- [x] Done it\n'), sha: 'g3' },
 };
 
@@ -694,6 +694,17 @@ test.describe('goals view', () => {
     await expect(cards.nth(0).locator('.milestones input')).toHaveCount(0);
     await expect(page.locator('#done-goals summary').first()).toHaveText('Finished (1)');
     await expect(page.locator('#done-goals details.goal').first()).toBeHidden();
+  });
+
+  test('a goal with a plan links to it in Obsidian; a goal without one has no link', async ({ page }) => {
+    await mockRepo(page, { [DAY]: { text: FIXTURE, sha: 'sha-1' }, ...GOALS });
+    await openSchedule(page);
+    await view(page, 'goals').click();
+    const cards = page.locator('#all-goals details.goal');
+    await expect(cards.nth(0).locator('a.text-btn')).toHaveCount(0);
+    const link = cards.nth(1).locator('a.text-btn');
+    await expect(link).toHaveText('Open plan →');
+    await expect(link).toHaveAttribute('href', 'obsidian://open?vault=m6nsa&file=school%2F%C3%9Clikoolivalik%20TalTech%20v%C3%B5i%20v%C3%A4lismaa%2C%20ja%20milline%20eriala');
   });
 
   test('a step ticked on the Goals page is saved into today\'s file, and an open goal stays open', async ({ page }) => {

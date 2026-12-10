@@ -73,6 +73,42 @@ test('if the jpg was renamed to -2, the md follows the new name', async () => {
   assert.match(decode(up.calls[1].contentB64), /image: "2026-11-24-180509-photo-2\.jpg"/);
 });
 
+const PDF = { b64: 'UERG', ext: 'pdf' };
+const PDF_STEM = '2026-11-24-180509-file';
+
+test('a file uploads the original first, then the md that names it', async () => {
+  const store = memoryStore();
+  await enqueue(store, { date: T1, source: 'file', text: '', fileName: 'Notes.pdf' }, undefined, {}, PDF);
+  const up = fakeUpload();
+  await flush(store, up, SETTINGS);
+  assert.deepEqual(up.calls.map((c) => c.path), [`inbox/${PDF_STEM}.pdf`, `inbox/${PDF_STEM}.md`]);
+  assert.equal(up.calls[0].contentB64, 'UERG');
+  assert.match(decode(up.calls[1].contentB64), new RegExp(`file: "${PDF_STEM}\\.pdf"\\nfile_name: "Notes\\.pdf"`));
+});
+
+test('a file renamed to -2 on upload is renamed in the md too', async () => {
+  const store = memoryStore();
+  await enqueue(store, { date: T1, source: 'file', text: '', fileName: 'Notes.pdf' }, undefined, {}, PDF);
+  const up = fakeUpload({
+    [`inbox/${PDF_STEM}.pdf`]: [{ ok: true, path: `inbox/${PDF_STEM}-2.pdf` }],
+  });
+  await flush(store, up, SETTINGS);
+  assert.equal(up.calls[1].path, `inbox/${PDF_STEM}-2.md`);
+  assert.match(decode(up.calls[1].contentB64), new RegExp(`file: "${PDF_STEM}-2\\.pdf"`));
+});
+
+test('when the md fails after the original, the next flush sends only the md', async () => {
+  const store = memoryStore();
+  await enqueue(store, { date: T1, source: 'file', text: '', fileName: 'Notes.pdf' }, undefined, {}, PDF);
+  await flush(store, fakeUpload({ [`inbox/${PDF_STEM}.md`]: [{ ok: false, kind: 'other', status: 500 }] }), SETTINGS);
+  const stored = (await store.all())[0];
+  assert.equal(stored.fileDone, true);
+  assert.equal(stored.fileB64, null);
+  const up2 = fakeUpload();
+  await flush(store, up2, SETTINGS);
+  assert.deepEqual(up2.calls.map((c) => c.path), [`inbox/${PDF_STEM}.md`]);
+});
+
 test('an auth error stops the flush before the next item', async () => {
   const store = memoryStore();
   await enqueue(store, { date: T1, source: 'text', text: 'a' });

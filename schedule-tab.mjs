@@ -10,7 +10,7 @@ import { shiftBlock, changeRequest } from './lib/changes.mjs';
 import { isoWeek, weekDays, weekPlanPath, parseWeekPlan, daySource } from './lib/week.mjs';
 import { createLearned } from './learned.mjs';
 import { createBlockSheet } from './block-sheet.mjs';
-import { parseGoal, sortGoals, goalRequest } from './lib/goals.mjs';
+import { parseGoal, planUri, sortGoals, goalRequest } from './lib/goals.mjs';
 
 const TAB_KEY = 'ingesture.tab';
 const TABS = ['ingest', 'schedule', 'ask'];
@@ -447,6 +447,14 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
       list.append(li);
     }
     details.append(summary, list);
+    if (goal.plan) {
+      // A plain link: the plan note lives in Obsidian and the app never reads it, so a renamed note only breaks the link.
+      const open = document.createElement('a');
+      open.className = 'text-btn';
+      open.href = planUri(goal.plan);
+      open.textContent = 'Open plan →';
+      details.append(open);
+    }
     const item = document.createElement('li');
     item.append(details);
     return item;

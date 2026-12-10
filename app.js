@@ -4,6 +4,7 @@ import { createTabs, createScheduleTab, rememberedTab, COPY } from './schedule-t
 import { createAskTab, ASK_COPY } from './ask-tab.mjs';
 import { resizeToJpegB64 } from './lib/image.mjs';
 import { coalesce } from './lib/sender.mjs';
+import { originalExt, tooLarge, isImage } from './lib/fileupload.mjs';
 
 const SETTINGS_KEY = 'ingesture.settings';
 const DEFAULTS = { owner: 'martenmaekivirrg', repo: 'm6nsa-vault', branch: 'main', token: '' };
@@ -12,6 +13,7 @@ const $ = (id) => document.getElementById(id);
 const el = {
   text: $('text'), hint: $('hint'), photo: $('photo'),
   photoPanel: $('photo-panel'), photoPreview: $('photo-preview'), photoMore: $('photo-more'), removePhoto: $('remove-photo'),
+  file: $('file'), filePanel: $('file-panel'), fileList: $('file-list'), removeFiles: $('remove-files'),
   send: $('send'), status: $('status'), queued: $('queued'),
   settings: $('settings'), settingsForm: $('settings-form'), openSettings: $('open-settings'), closeSettings: $('close-settings'),
   owner: $('owner'), repo: $('repo'), branch: $('branch'), token: $('token'),
@@ -22,7 +24,8 @@ const params = new URLSearchParams(location.search);
 
 const store = idbStore();
 // photo: the one shown; extraPhotos: the rest of a share of several images (each becomes its own capture).
-const state = { photo: null, extraPhotos: [], fromShare: false, url: '' };
+// files: other chosen files (PDF, slides ...), each sent as its original plus its own capture.
+const state = { photo: null, extraPhotos: [], files: [], fromShare: false, url: '' };
 
 // ---------- settings ----------
 
@@ -80,7 +83,7 @@ async function showQueued() {
 }
 
 function updateSendButton() {
-  el.send.disabled = !el.text.value.trim() && !state.photo;
+  el.send.disabled = !el.text.value.trim() && !state.photo && !state.files.length;
 }
 
 // ---------- sending ----------
@@ -121,30 +124,54 @@ const sendQueued = coalesce(flushOnce);
 
 function sourceOf() {
   if (state.photo) return 'photo';
+  if (state.files.length) return 'file';
   if (state.fromShare) return 'share';
   return 'text';
 }
 
-// Several photos become several captures: the first carries the text, url and hint; the
-// others are the same kind of photo, a second apart so each gets its own file name.
+// A data URL holds the bytes as base64 after its last comma (base64 has none of its own).
+// FileReader builds it natively, so a 25 MB file does not go through a JavaScript string loop.
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const url = String(reader.result);
+      resolve(url.slice(url.lastIndexOf(',') + 1));
+    };
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+// Several photos and files become several captures: photos first, then files. The first
+// carries the text, url and hint; the others are a second apart so each gets its own file name.
 async function send() {
   el.send.disabled = true;
   try {
     const photoUse = document.querySelector('input[name="photo-use"]:checked')?.value;
     const date = new Date();
-    const photos = state.photo ? [state.photo, ...state.extraPhotos] : [null];
-    const jpgs = [];
-    for (const p of photos) jpgs.push(p ? await resizeToJpegB64(p) : undefined);
-    for (let i = 0; i < photos.length; i++) {
+    const items = [
+      ...(state.photo ? [state.photo, ...state.extraPhotos].map((photo) => ({ photo })) : []),
+      ...state.files.map((file) => ({ file })),
+    ];
+    if (!items.length) items.push({});
+    // Everything is read before anything is queued, so a file that cannot be read queues nothing.
+    for (const it of items) {
+      if (it.photo) it.jpg = await resizeToJpegB64(it.photo);
+      if (it.file) it.attachment = { b64: await fileToBase64(it.file), ext: originalExt(it.file.name) };
+    }
+    for (let i = 0; i < items.length; i++) {
       const first = i === 0;
+      const { photo, file, jpg, attachment } = items[i];
       await enqueue(store, {
         date: new Date(date.getTime() + i * 1000),
-        source: first ? sourceOf() : 'share',
+        source: first ? sourceOf() : file ? 'file' : 'share',
         text: first ? el.text.value.trim() : '',
         url: first ? state.url || undefined : undefined,
         hint: first ? el.hint.value.trim() || undefined : undefined,
-        photoUse: photos[i] ? photoUse : undefined,
-      }, jpgs[i]);
+        fileName: file?.name,
+        photoUse: photo ? photoUse : undefined,
+      }, jpg, undefined, attachment);
     }
     resetForm();
     setStatus('Sending…');
@@ -159,6 +186,7 @@ function resetForm() {
   el.text.value = '';
   el.hint.value = '';
   clearPhoto();
+  clearFiles();
   state.fromShare = false;
   state.url = '';
   updateSendButton();
@@ -199,6 +227,44 @@ el.photo.addEventListener('change', () => {
   if (el.photo.files[0]) setPhoto(el.photo.files[0]);
 });
 el.removePhoto.addEventListener('click', clearPhoto);
+
+// ---------- files ----------
+
+const MIB = 1024 * 1024;
+
+// Names come from the phone's files and are shown with textContent, never as HTML.
+function showFiles() {
+  el.fileList.replaceChildren(...state.files.map((f) => {
+    const li = document.createElement('li');
+    const size = document.createElement('span');
+    size.textContent = ` · ${Math.max(0.1, f.size / MIB).toFixed(1)} MB`;
+    li.append(f.name, size);
+    return li;
+  }));
+  el.filePanel.hidden = state.files.length === 0;
+  updateSendButton();
+}
+
+function clearFiles() {
+  state.files = [];
+  el.file.value = '';
+  showFiles();
+}
+
+// Images take the photo path, so they are resized and can be summarized like any photo.
+// Other files are kept as they are; one too big for an upload is refused here, not at Send.
+el.file.addEventListener('change', () => {
+  const chosen = [...el.file.files];
+  el.file.value = ''; // so choosing the same file again still fires 'change'
+  const images = chosen.filter((f) => isImage(f.type));
+  if (images.length) setPhoto(images[0], images.slice(1));
+  const others = chosen.filter((f) => !isImage(f.type));
+  const refused = others.filter((f) => tooLarge(f.size));
+  state.files = [...state.files, ...others.filter((f) => !tooLarge(f.size))];
+  showFiles();
+  if (refused.length) setStatus(refused.map((f) => `"${f.name}" is over 25 MB and was not added.`).join(' '), 'error');
+});
+el.removeFiles.addEventListener('click', clearFiles);
 
 // ---------- today's date, above the Ingest prompt ----------
 

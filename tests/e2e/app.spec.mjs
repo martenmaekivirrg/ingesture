@@ -118,6 +118,94 @@ test('a photo is sent as jpg first, then the md that names it', async ({ page })
   expect(puts[1].text).toContain(`source: photo\nimage: "${stem}.jpg"\nphoto_use: summarize\n`);
 });
 
+const PDF = { name: 'plan.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\nweek plan\n') };
+const PPTX = {
+  name: 'Lecture 3.pptx',
+  mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  buffer: Buffer.from('PK slides'),
+};
+const putNames = (puts) => puts.map((p) => p.url.split('/').pop());
+
+test('a PDF is uploaded as the original plus a file capture', async ({ page }) => {
+  await withToken(page);
+  const puts = await mockGitHub(page, 201);
+  await page.goto('/');
+  await page.setInputFiles('#file', PDF);
+  await expect(page.locator('#file-panel')).toBeVisible();
+  await expect(page.locator('#file-list')).toContainText('plan.pdf');
+  await page.fill('#hint', 'training plan');
+  await page.click('#send');
+  await expect(page.locator('#status')).toHaveText('✓ in inbox');
+  expect(putNames(puts)).toEqual([expect.stringMatching(/-file\.pdf$/), expect.stringMatching(/-file\.md$/)]);
+  expect(Buffer.from(puts[0].body.content, 'base64').toString('utf8')).toBe('%PDF-1.4\nweek plan\n');
+  const stem = putNames(puts)[0].replace('.pdf', '');
+  expect(puts[1].text).toContain(`source: file\nhint: "training plan"\nfile: "${stem}.pdf"\nfile_name: "plan.pdf"\n`);
+  await expect(page.locator('#file-panel')).toBeHidden();
+});
+
+test('a Markdown file is uploaded as .markdown next to its capture', async ({ page }) => {
+  await withToken(page);
+  const puts = await mockGitHub(page, 201);
+  await page.goto('/');
+  await page.setInputFiles('#file', { name: 'plan.md', mimeType: 'text/markdown', buffer: Buffer.from('# Week plan\n') });
+  await expect(page.locator('#file-list')).toContainText('plan.md');
+  await page.click('#send');
+  await expect(page.locator('#status')).toHaveText('✓ in inbox');
+  expect(putNames(puts)).toEqual([expect.stringMatching(/-file\.markdown$/), expect.stringMatching(/-file\.md$/)]);
+  const stem = putNames(puts)[0].replace('.markdown', '');
+  expect(puts[1].text).toContain(`file: "${stem}.markdown"\nfile_name: "plan.md"\n`);
+});
+
+test('two files become two captures', async ({ page }) => {
+  await withToken(page);
+  const puts = await mockGitHub(page, 201);
+  await page.goto('/');
+  await page.setInputFiles('#file', [PDF, PPTX]);
+  await expect(page.locator('#file-list li')).toHaveCount(2);
+  await page.fill('#text', 'Read both before Monday');
+  await page.click('#send');
+  await expect(page.locator('#status')).toHaveText('✓ in inbox');
+  const names = putNames(puts);
+  expect(names).toEqual([
+    expect.stringMatching(/-file\.pdf$/), expect.stringMatching(/-file\.md$/),
+    expect.stringMatching(/-file\.pptx$/), expect.stringMatching(/-file\.md$/),
+  ]);
+  expect(names[1]).not.toBe(names[3]); // a second apart, so each has its own stem
+  expect(puts[1].text).toContain('file_name: "plan.pdf"');
+  expect(puts[1].text).toContain('Read both before Monday');
+  expect(puts[3].text).toContain('file_name: "Lecture 3.pptx"');
+  expect(puts[3].text).not.toContain('Read both before Monday');
+});
+
+test('a file over 25 MB is refused with a message and Send stays disabled', async ({ page }) => {
+  await withToken(page);
+  const puts = await mockGitHub(page, 201);
+  await page.goto('/');
+  await page.setInputFiles('#file', { name: 'huge.pdf', mimeType: 'application/pdf', buffer: Buffer.alloc(25 * 1024 * 1024 + 1) });
+  await expect(page.locator('#status')).toHaveText('"huge.pdf" is over 25 MB and was not added.');
+  await expect(page.locator('#file-panel')).toBeHidden();
+  await expect(page.locator('#send')).toBeDisabled();
+  expect(puts).toHaveLength(0);
+});
+
+test('an image chosen with the file button uses the photo panel', async ({ page }) => {
+  await withToken(page);
+  const puts = await mockGitHub(page, 201);
+  await page.goto('/');
+  const png = await page.evaluate(async () => {
+    const c = document.createElement('canvas'); c.width = 40; c.height = 20;
+    c.getContext('2d').fillRect(0, 0, 40, 20);
+    const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+    return Array.from(new Uint8Array(await blob.arrayBuffer()));
+  });
+  await page.setInputFiles('#file', { name: 'board.png', mimeType: 'image/png', buffer: Buffer.from(png) });
+  await expect(page.locator('#photo-panel')).toBeVisible();
+  await expect(page.locator('#file-panel')).toBeHidden();
+  await page.click('#send');
+  await expect(page.locator('#status')).toHaveText('✓ in inbox');
+  expect(putNames(puts)).toEqual([expect.stringMatching(/-photo\.jpg$/), expect.stringMatching(/-photo\.md$/)]);
+});
+
 // Dictation is gone: Wispr Flow types into whichever box has the cursor.
 test('?focus=1 opens Ingest with the cursor in the text box', async ({ page }) => {
   await withToken(page);

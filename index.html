@@ -57,14 +57,25 @@
       <button id="remove-photo" class="text-btn" type="button">Remove photo</button>
     </section>
 
+    <section id="file-panel" class="file-panel" hidden aria-label="Files">
+      <ul id="file-list" class="file-list"></ul>
+      <button id="remove-files" class="text-btn" type="button">Remove files</button>
+    </section>
+
     <p id="status" class="status" role="status" aria-live="polite"></p>
 
     <div class="dock">
     <nav class="controls" aria-label="Capture">
-      <label class="round-btn" for="photo" aria-label="Add photo">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
-      </label>
-      <input id="photo" type="file" accept="image/*" capture="environment" class="visually-hidden">
+      <div class="attach">
+        <label class="round-btn" for="photo" aria-label="Add photo">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
+        </label>
+        <input id="photo" type="file" accept="image/*" capture="environment" class="visually-hidden">
+        <label class="round-btn" for="file" aria-label="Add file">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 16h6"/></svg>
+        </label>
+        <input id="file" type="file" multiple class="visually-hidden">
+      </div>
       <button id="send" class="send" type="button" disabled>Send</button>
     </nav>
     </div>

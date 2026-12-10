@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseGoal, sortGoals, goalRequest } from '../lib/goals.mjs';
+import { parseGoal, planUri, sortGoals, goalRequest } from '../lib/goals.mjs';
 
 const NOTE = `---
 type: goal
@@ -31,7 +31,42 @@ test('parseGoal reads status, deadline, priority and the milestones only', () =>
       { done: true, text: 'Take a mock' },
       { done: false, text: 'Get the reading feedback · due 2026-12-13' },
     ],
+    plan: null,
   });
+});
+
+const PLAN_FILE = 'school/Ülikoolivalik TalTech või välismaa, ja milline eriala';
+const PLAN_HEADING = 'Kahe nädala testiplaan (10.–23. detsember)';
+const withPlan = (value) => parseGoal('G', `---
+type: goal
+plan: ${value}
+---
+`).plan;
+
+test('parseGoal reads plan as a file and a heading, with or without quotes and brackets', () => {
+  const want = { file: PLAN_FILE, heading: PLAN_HEADING };
+  assert.deepEqual(withPlan(`"[[${PLAN_FILE}#${PLAN_HEADING}]]"`), want);
+  assert.deepEqual(withPlan(`[[${PLAN_FILE}#${PLAN_HEADING}]]`), want);
+  assert.deepEqual(withPlan(`${PLAN_FILE}#${PLAN_HEADING}`), want);
+  assert.deepEqual(withPlan(`"[[${PLAN_FILE}#${PLAN_HEADING}|my plan]]"`), want);
+});
+
+test('parseGoal plan: no heading, .md suffix, empty and missing', () => {
+  assert.deepEqual(withPlan('"[[school/Note]]"'), { file: 'school/Note', heading: null });
+  assert.deepEqual(withPlan('"[[school/Note#]]"'), { file: 'school/Note', heading: null });
+  assert.deepEqual(withPlan('"[[school/Note.md#H]]"'), { file: 'school/Note', heading: 'H' });
+  assert.equal(withPlan(''), null);
+  assert.equal(withPlan('""'), null);
+  assert.equal(withPlan('"[[]]"'), null);
+  assert.equal(parseGoal('G', 'no front matter').plan, null);
+});
+
+test('planUri opens the note in the m6nsa vault, without the heading', () => {
+  assert.equal(
+    planUri({ file: PLAN_FILE, heading: PLAN_HEADING }),
+    'obsidian://open?vault=m6nsa&file=school%2F%C3%9Clikoolivalik%20TalTech%20v%C3%B5i%20v%C3%A4lismaa%2C%20ja%20milline%20eriala',
+  );
+  assert.equal(planUri({ file: 'a/b', heading: null }, 'my vault'), 'obsidian://open?vault=my%20vault&file=a%2Fb');
 });
 
 test('parseGoal works with Windows line endings', () => {

@@ -81,7 +81,7 @@ test('gitBlobSha matches git hash-object', async () => {
 });
 
 test('putUnique retries with -2 before the extension when a different file has the name', async () => {
-  const f = fakeFetch(422, { status: 200, body: { sha: 'someone-elses-file' } }, 201);
+  const f = fakeFetch(422, { status: 200, body: [{ name: '2026-11-24-180509-voice.md', path: ARGS.path, type: 'file', sha: 'someone-elses-file' }] }, 201);
   const result = await putUnique(f, ARGS);
   assert.equal(puts(f)[1].url.endsWith('/contents/inbox/2026-11-24-180509-voice-2.md'), true);
   assert.deepEqual(result, { ok: true, path: 'inbox/2026-11-24-180509-voice-2.md' });
@@ -89,13 +89,84 @@ test('putUnique retries with -2 before the extension when a different file has t
 
 test('putUnique treats "already exists" as success when the file there is identical (lost reply)', async () => {
   const sha = await gitBlobSha(ARGS.contentB64);
-  const f = fakeFetch(422, { status: 200, body: { sha } });
+  const f = fakeFetch(422, { status: 200, body: [{ name: '2026-11-24-180509-voice.md', path: ARGS.path, type: 'file', sha }] });
   const result = await putUnique(f, ARGS);
   assert.deepEqual(result, { ok: true, path: ARGS.path });
   assert.equal(puts(f).length, 1);
   const get = f.calls.find((c) => c.method === 'GET');
-  assert.equal(get.url, 'https://api.github.com/repos/martenmaekivirrg/m6nsa-vault/contents/inbox/2026-11-24-180509-voice.md?ref=main');
+  assert.equal(get.url, 'https://api.github.com/repos/martenmaekivirrg/m6nsa-vault/contents/inbox?ref=main');
   assert.equal(get.init.headers.Authorization, 'Bearer github_pat_SECRET123');
+});
+
+// A fake that answers by URL: PUTs get the given statuses in turn, a GET of the file itself gets
+// `fileGet`, a GET of the folder gets `dirGet`.
+function routedFetch({ puts: putStatuses, fileGet, dirGet }) {
+  const calls = [];
+  let putIndex = 0;
+  const fn = async (url, init = {}) => {
+    const method = init.method ?? 'GET';
+    calls.push({ url, init, method });
+    let r;
+    if (method === 'PUT') r = putStatuses[Math.min(putIndex++, putStatuses.length - 1)];
+    else r = /\/contents\/[^?]*\.[a-z]+\?/.test(url) ? fileGet : dirGet;
+    const { status, body = {} } = typeof r === 'number' ? { status: r } : r;
+    return { ok: status >= 200 && status < 300, status, json: async () => body };
+  };
+  fn.calls = calls;
+  return fn;
+}
+
+const PDF_ARGS = { ...ARGS, path: 'inbox/a.pdf' };
+
+test('putUnique counts an identical file over 1 MB as already uploaded', async () => {
+  // For files over 1 MB GitHub's file GET gives no content, and its sha is not what we compare with,
+  // so only the folder listing can tell us the blob sha.
+  const sha = await gitBlobSha(PDF_ARGS.contentB64);
+  const f = routedFetch({
+    puts: [422, 201],
+    fileGet: { status: 200, body: { content: '', encoding: 'none', sha: '0'.repeat(40) } },
+    dirGet: { status: 200, body: [{ name: 'a.pdf', path: 'inbox/a.pdf', type: 'file', sha }] },
+  });
+  assert.deepEqual(await putUnique(f, PDF_ARGS), { ok: true, path: 'inbox/a.pdf' });
+  assert.equal(puts(f).length, 1);
+});
+
+test('putUnique recognises an earlier upload even when the file GET is refused as too large', async () => {
+  const sha = await gitBlobSha(PDF_ARGS.contentB64);
+  const f = routedFetch({
+    puts: [422, 201],
+    fileGet: 403,
+    dirGet: { status: 200, body: [{ name: 'a.pdf', path: 'inbox/a.pdf', type: 'file', sha }] },
+  });
+  assert.deepEqual(await putUnique(f, PDF_ARGS), { ok: true, path: 'inbox/a.pdf' });
+  assert.equal(puts(f).length, 1);
+});
+
+test('putUnique goes to -2 when the listing shows a different file under the name', async () => {
+  const f = routedFetch({
+    puts: [422, 201],
+    fileGet: 403,
+    dirGet: { status: 200, body: [{ name: 'a.pdf', path: 'inbox/a.pdf', type: 'file', sha: '1'.repeat(40) }] },
+  });
+  assert.deepEqual(await putUnique(f, PDF_ARGS), { ok: true, path: 'inbox/a-2.pdf' });
+  assert.equal(puts(f).length, 2);
+});
+
+test('putUnique goes to -2 when the folder listing fails', async () => {
+  const f = routedFetch({ puts: [422, 201], fileGet: 403, dirGet: 500 });
+  assert.deepEqual(await putUnique(f, PDF_ARGS), { ok: true, path: 'inbox/a-2.pdf' });
+});
+
+test('putUnique lists the repo root for a path without a folder', async () => {
+  const sha = await gitBlobSha(ARGS.contentB64);
+  const f = routedFetch({
+    puts: [422],
+    fileGet: 403,
+    dirGet: { status: 200, body: [{ name: 'a.pdf', path: 'a.pdf', type: 'file', sha }] },
+  });
+  assert.deepEqual(await putUnique(f, { ...ARGS, path: 'a.pdf' }), { ok: true, path: 'a.pdf' });
+  const get = f.calls.find((c) => c.method === 'GET');
+  assert.equal(get.url, 'https://api.github.com/repos/martenmaekivirrg/m6nsa-vault/contents/?ref=main');
 });
 
 test('putUnique gives up after -3 and reports the conflict', async () => {
@@ -235,8 +306,8 @@ test('listDir returns the entries of a folder, read past the HTTP cache', async 
   const f = fakeFetch({ status: 200, body });
   const r = await listDir(f, { ...ARGS, path: 'schedule/inbox' });
   assert.deepEqual(r, { ok: true, entries: [
-    { name: '.gitkeep', path: 'schedule/inbox/.gitkeep', type: 'file' },
-    { name: '2026-11-28-113000-schedule.md', path: 'schedule/inbox/2026-11-28-113000-schedule.md', type: 'file' },
+    { name: '.gitkeep', path: 'schedule/inbox/.gitkeep', type: 'file', sha: 'a' },
+    { name: '2026-11-28-113000-schedule.md', path: 'schedule/inbox/2026-11-28-113000-schedule.md', type: 'file', sha: 'b' },
   ] });
   assert.equal(f.calls[0].url, 'https://api.github.com/repos/martenmaekivirrg/m6nsa-vault/contents/schedule/inbox?ref=main');
   assert.equal(f.calls[0].init.cache, 'no-store');
