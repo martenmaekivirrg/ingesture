@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseLog, requestBody, recentRequests, requestSummary } from '../lib/requests.mjs';
+import { parseLog, requestBody, recentRequests, requestSummary, requestLabel } from '../lib/requests.mjs';
 
 // Lines in the format of the vault's schedule/log.md, plus a stopped run.
 const LOG = `%% One line per routine run. %%
@@ -92,4 +92,19 @@ test('requestSummary says what is waiting and what was newly answered', () => {
 
 test('requestSummary calls nothing new before the phone has seen any list', () => {
   assert.equal(requestSummary([{ stem: 'a', state: 'handled' }], null).label, 'Requests');
+});
+
+test('requestLabel shows an automatic Calendar check as "Calendar changed", other text as it is', () => {
+  assert.equal(requestLabel('re-plan from my calendar (automatic check: 2 moved, events changed on 2026-12-15)'),
+    'Calendar changed (2 moved, events changed on 2026-12-15)');
+  assert.equal(requestLabel('Re-plan from my calendar (automatic check)'), 'Calendar changed');
+  assert.equal(requestLabel('re-plan from my calendar (automatic check: 1 moved, 2 del…'), 'Calendar changed (1 moved, 2 del…)');
+  assert.equal(requestLabel('re-plan from my calendar'), 're-plan from my calendar');
+  assert.equal(requestLabel('no gym today'), 'no gym today');
+});
+
+test('recentRequests labels automatic Calendar checks, waiting or handled', () => {
+  const log = parseLog('- 2026-12-15 10:40 request → [[2026-12-15]] rev 4: 2026-12-15-103707-schedule "re-plan from my calendar (automatic check: 1 deleted)" → e4 removed in Calendar');
+  const list = recentRequests({ log, waiting: [{ stem: '2026-12-15-110707-schedule', text: 're-plan from my calendar (automatic check: 1 moved)' }] });
+  assert.deepEqual(list.map((r) => r.text), ['Calendar changed (1 moved)', 'Calendar changed (1 deleted)']);
 });
