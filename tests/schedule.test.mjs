@@ -229,6 +229,15 @@ test('parseDay keeps the gym split, quoted or not', () => {
   assert.equal(d.items[2].split, undefined);
 });
 
+// The schedule routine writes multi-word splits without quotes (`split:Shoulders and biceps`),
+// as SKILL.md shows them; read up to the next `key:` so the logger finds the split file.
+test('parseDay reads an unquoted split of several words up to the next key', () => {
+  const d = parseDay('- [ ] 15:15–16:45 Gym – Shoulders and biceps %%id:e3 routine:gym split:Shoulders and biceps%%\n- [-] 12:00–13:30 Gym – Chest and triceps %%id:e4 routine:gym split:Chest and triceps fixed:yes skip:"tired"%%\n');
+  assert.equal(d.items[0].split, 'Shoulders and biceps');
+  assert.equal(d.items[1].split, 'Chest and triceps');
+  assert.equal(d.items[1].routine, 'gym');
+});
+
 test('parseDay reads ## Recent cardio without touching items or notes', () => {
   const withCardio = FIXTURE.replace('## Notes', '## Recent cardio\n- 2026-12-05: Run 5 km · 27:40 · 5:32/km\n- 2026-12-02: Bike 18.4 km · 40:00 · 27.6 km/h\n\n## Notes');
   const d = parseDay(withCardio);
