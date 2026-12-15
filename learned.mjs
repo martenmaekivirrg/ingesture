@@ -1,13 +1,16 @@
 // The Schedule tab's side of learning: "Why did you move this?" for a change the routine could
-// not explain, and the list of rules it follows. Reads two vault files; every answer or removal
-// goes back as a Schedule request, so the routine stays the only writer.
+// not explain (or "You keep skipping this. Why?" for a skip pattern), the changes it suggests
+// after an answer, and the list of rules it follows. Reads three vault files; every answer,
+// decision or removal goes back as a Schedule request, so the routine stays the only writer.
 
 import { getFile } from './lib/github.mjs';
 import { parsePreferences, parseQuestions, whyRequest, removeRequest } from './lib/preferences.mjs';
+import { parseSuggestions, suggestionRequest } from './lib/suggestions.mjs';
 
 const PREFERENCES_PATH = 'schedule/preferences.md';
 const QUESTIONS_PATH = 'schedule/questions.md';
-// Questions answered or put aside, and rules whose removal was asked for, on this phone.
+const SUGGESTIONS_PATH = 'schedule/suggestions.md';
+// Questions answered or put aside, suggestions decided, and rules whose removal was asked for, on this phone.
 const DONE_KEY = 'ingesture.answered';
 const DONE_MAX = 200;
 
@@ -17,6 +20,8 @@ function doneIds() {
     return Array.isArray(list) ? list : [];
   } catch { return []; }
 }
+
+const HEADINGS = { moved: 'Why did you move this?', removed: 'Why did you remove this?', skipped: 'You keep skipping this. Why?' };
 
 // A question keeps its text with its id, so a reused number is not taken for an old answer.
 const keyOf = (id, text) => `${id} ${text}`;
@@ -28,11 +33,17 @@ export function createLearned({ root, getSettings, fetchFn, send, setStatus }) {
     why: q('#why'), heading: q('#why-heading'), text: q('#why-text'), form: q('#why-form'),
     answer: q('#why-answer'), send: q('#why-send'), later: q('#why-later'),
     rules: q('#rules'), summary: q('#rules summary'), list: q('#rule-list'),
+    card: q('#suggestion'), cardText: q('#suggestion-text'), cardForm: q('#suggestion-form'),
+    cardAnswer: q('#suggestion-answer'), cardSend: q('#suggestion-send'),
+    cardNo: q('#suggestion-no'), cardEdit: q('#suggestion-edit'), cardYes: q('#suggestion-yes'),
   };
   let rules = [];
   let questions = [];
+  let suggestions = [];
   let view = { mode: 'day', isToday: true };
   let shown = null;     // the question on screen
+  let card = null;      // the suggestion on screen
+  let editKey = null;   // the suggestion whose Edit form is open; kept if a send fails, so his text comes back
   let sending = false;
   let armed = null;     // the rule whose Remove was tapped once
 
@@ -41,17 +52,43 @@ export function createLearned({ root, getSettings, fetchFn, send, setStatus }) {
     return questions.find((x) => !done.has(keyOf(x.id, x.text))) ?? null;
   };
 
+  // One card at a time, in file order. A line with no text has nothing to say yes to.
+  const openSuggestion = () => {
+    const done = new Set(doneIds());
+    return suggestions.find((x) => x.text.trim() && !done.has(keyOf(x.id, x.text))) ?? null;
+  };
+
   function render() {
-    const question = view.mode === 'day' && view.isToday ? openQuestion() : null;
+    const today = view.mode === 'day' && view.isToday;
+    const question = today ? openQuestion() : null;
     el.why.hidden = !question;
     if (question) {
       if (shown?.id !== question.id) el.answer.value = '';
-      el.heading.textContent = question.kind === 'removed' ? 'Why did you remove this?' : 'Why did you move this?';
+      el.heading.textContent = HEADINGS[question.kind] ?? HEADINGS.moved;
       el.text.textContent = question.text;
       el.send.disabled = sending || !el.answer.value.trim();
     }
     shown = question;
+    drawCard(today ? openSuggestion() : null);
     drawRules();
+  }
+
+  function drawCard(suggestion) {
+    card = suggestion;
+    el.card.hidden = !suggestion;
+    if (!suggestion) return;
+    const editing = editKey === keyOf(suggestion.id, suggestion.text);
+    el.cardText.textContent = suggestion.text;
+    el.cardForm.hidden = !editing;
+    el.cardYes.hidden = editing; // while editing, Send is the way to say yes
+    el.cardEdit.setAttribute('aria-expanded', String(editing));
+    el.cardNo.disabled = el.cardEdit.disabled = el.cardYes.disabled = sending;
+    el.cardSend.disabled = sending || !el.cardAnswer.value.trim();
+  }
+
+  function decide(decision) {
+    if (!card || sending) return;
+    deliver(suggestionRequest(card, decision), keyOf(card.id, card.text));
   }
 
   function drawRules() {
@@ -115,6 +152,22 @@ export function createLearned({ root, getSettings, fetchFn, send, setStatus }) {
     if (!answer || !shown || sending) return;
     deliver(whyRequest(shown, answer), keyOf(shown.id, shown.text));
   });
+  el.cardNo.addEventListener('click', () => decide('no'));
+  el.cardYes.addEventListener('click', () => decide('yes'));
+  el.cardEdit.addEventListener('click', () => {
+    if (!card || sending) return;
+    const key = keyOf(card.id, card.text);
+    editKey = editKey === key ? null : key;
+    if (editKey) el.cardAnswer.value = card.text;
+    render();
+    if (editKey) el.cardAnswer.focus();
+  });
+  el.cardAnswer.addEventListener('input', () => { el.cardSend.disabled = sending || !el.cardAnswer.value.trim(); });
+  el.cardForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const edit = el.cardAnswer.value.trim();
+    if (edit) decide({ edit });
+  });
   el.later.addEventListener('click', () => {
     if (!shown) return;
     remember(keyOf(shown.id, shown.text));
@@ -126,11 +179,13 @@ export function createLearned({ root, getSettings, fetchFn, send, setStatus }) {
     async load() {
       const s = getSettings();
       if (!s.token) return;
-      const [prefs, asked] = await Promise.all([PREFERENCES_PATH, QUESTIONS_PATH].map((path) => getFile(fetchFn, { ...s, path })));
+      const [prefs, asked, proposed] = await Promise.all([PREFERENCES_PATH, QUESTIONS_PATH, SUGGESTIONS_PATH].map((path) => getFile(fetchFn, { ...s, path })));
       if (prefs.ok) rules = parsePreferences(prefs.text);
       else if (prefs.kind === 'missing') rules = [];
       if (asked.ok) questions = parseQuestions(asked.text);
       else if (asked.kind === 'missing') questions = [];
+      if (proposed.ok) suggestions = parseSuggestions(proposed.text);
+      else if (proposed.kind === 'missing') suggestions = [];
       render();
     },
     draw(next) {

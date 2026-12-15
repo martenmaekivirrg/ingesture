@@ -111,6 +111,17 @@ test('setState skipped writes the reason into meta; open removes it', () => {
   assert.ok(replaced.includes('skip:"ill"'));
 });
 
+test('setState clears by:planner, because any action in the app is his own', () => {
+  const dropped = '- [-] 18:00–18:30 Reading %%id:e9 routine:reading by:planner%%\n';
+  const back = setState(dropped, 'e9', 'open');
+  assert.equal(back, '- [ ] 18:00–18:30 Reading %%id:e9 routine:reading%%\n');
+  const skipped = setState(back, 'e9', 'skipped', 'tired');
+  assert.equal(skipped, '- [-] 18:00–18:30 Reading %%id:e9 routine:reading skip:"tired"%%\n');
+  // Skipping a planner drop again, or ticking it, makes it his too.
+  assert.ok(!setState(dropped, 'e9', 'skipped', 'tired').includes('by:planner'));
+  assert.ok(!setState(dropped, 'e9', 'done').includes('by:planner'));
+});
+
 test('setState keeps unknown lines and CRLF untouched', () => {
   const lines = FIXTURE.split('\n');
   lines.splice(5, 0, 'random user line', '- [ ] item without meta');

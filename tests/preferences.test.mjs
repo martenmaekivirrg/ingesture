@@ -51,3 +51,8 @@ test('the request texts are one clean line', () => {
   );
   assert.equal(removeRequest({ id: 'p1', rule: 'Dinner   first.\nWhy: x.' }), 'remove preference p1: Dinner first. Why: x.');
 });
+
+test('parseQuestions reads a skipped question', () => {
+  const line = '- [ ] skipped "Reading" 7 of 12 times since 30.11 %% id:q6 asked:2026-12-15 kind:pattern routine:reading %%';
+  assert.deepEqual(parseQuestions(line), [{ id: 'q6', kind: 'skipped', text: 'skipped "Reading" 7 of 12 times since 30.11' }]);
+});

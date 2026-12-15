@@ -20,13 +20,24 @@ const QUESTIONS = [
   '',
 ].join('\n');
 
+const SUGGESTIONS_PATH = 'schedule/suggestions.md';
+const PATTERN = '- [ ] skipped "Reading" 7 of 12 times since 16.11 %% id:q6 asked:2026-11-28 kind:pattern routine:reading %%';
+const MOVE = 'Move reading to 21:30, after journaling, and make it 20 minutes';
+const suggestionsFile = (...lines) => ['# Suggestions', '', '%% Written by the schedule routine. %%', ...lines, ''].join('\n');
+const SUGGESTIONS = suggestionsFile(
+  '- [x] Old idea %% id:s0 asked:2026-11-20 decision:yes %%',
+  `- [ ] ${MOVE} %% id:s1 asked:2026-11-28 from:q6 target:"routines/reading/reading.md" %%`,
+);
+
 const files = () => ({ [DAY]: DAY_FILE, [PREFS_PATH]: PREFS, [QUESTIONS_PATH]: QUESTIONS });
 
-async function mockRepo(page, store) {
+// offline: every PUT fails as if the phone had no network, so a request stays queued on the phone.
+async function mockRepo(page, store, { offline = false } = {}) {
   const puts = [];
   await page.route('https://api.github.com/**', async (route) => {
     const req = route.request();
     const path = decodeURIComponent(new URL(req.url()).pathname.slice(CONTENTS.length));
+    if (req.method() === 'PUT' && offline) { await route.abort('internetdisconnected'); return; }
     if (req.method() === 'PUT') {
       const body = JSON.parse(req.postData() || '{}');
       puts.push({ path, text: Buffer.from(body.content, 'base64').toString('utf8') });
@@ -102,9 +113,95 @@ test.describe('why prompt', () => {
     await openSchedule(page);
     await expect(page.locator('#schedule-items li')).toHaveCount(1);
     await expect(page.locator('#why')).toBeHidden();
+    await expect(page.locator('#suggestion')).toBeHidden();
     await view(page, 'goals').click();
     await expect(page.locator('#rules')).toBeHidden();
     await expect(page.locator('#schedule-status')).toHaveText('');
+  });
+
+  test('shows the pattern heading', async ({ page }) => {
+    await mockRepo(page, { [DAY]: DAY_FILE, [QUESTIONS_PATH]: `# Questions\n${PATTERN}\n` });
+    await openSchedule(page);
+    await expect(page.locator('#why-heading')).toHaveText('You keep skipping this. Why?');
+    await expect(page.locator('#why-text')).toHaveText('skipped "Reading" 7 of 12 times since 16.11');
+  });
+});
+
+test.describe('suggestion cards', () => {
+  const withSuggestions = (text = SUGGESTIONS) => ({ ...files(), [SUGGESTIONS_PATH]: text });
+
+  test('Yes sends the suggestion request', async ({ page }) => {
+    const puts = await mockRepo(page, withSuggestions());
+    await openSchedule(page);
+    await expect(page.locator('#suggestion')).toBeVisible();
+    await expect(page.locator('#suggestion-label')).toHaveText('Suggestion');
+    await expect(page.locator('#suggestion-text')).toHaveText(MOVE);
+    await expect(page.locator('#suggestion-form')).toBeHidden();
+    await page.click('#suggestion-yes');
+    await expect(page.locator('#suggestion')).toBeHidden();
+    await expect.poll(() => puts.length).toBe(1);
+    expect(puts[0].path).toMatch(/^schedule\/inbox\//);
+    expect(puts[0].text).toContain(`suggestion s1 yes (${MOVE})`);
+    await expect(page.locator('#why')).toBeVisible();
+  });
+
+  test('Edit sends the edited text', async ({ page }) => {
+    const puts = await mockRepo(page, withSuggestions());
+    await openSchedule(page);
+    await page.click('#suggestion-edit');
+    await expect(page.locator('#suggestion-form')).toBeVisible();
+    await expect(page.locator('#suggestion-answer')).toHaveValue(MOVE);
+    await page.fill('#suggestion-answer', 'Move reading to 21:45 and make it 15 minutes');
+    await page.click('#suggestion-send');
+    await expect(page.locator('#suggestion')).toBeHidden();
+    await expect.poll(() => puts.length).toBe(1);
+    expect(puts[0].text).toContain(`suggestion s1 edit (${MOVE}): Move reading to 21:45 and make it 15 minutes`);
+  });
+
+  test('a decided card stays gone after reload', async ({ page }) => {
+    const puts = await mockRepo(page, withSuggestions(suggestionsFile(
+      `- [ ] ${MOVE} %% id:s1 asked:2026-11-28 %%`,
+      '- [ ] Drop the Sunday run %% id:s2 asked:2026-11-28 %%',
+    )), { offline: true });
+    await openSchedule(page);
+    await page.click('#suggestion-no');
+    await expect(page.locator('#suggestion-text')).toHaveText('Drop the Sunday run');
+    await page.reload();
+    await openSchedule(page);
+    await expect(page.locator('#schedule-items li')).toHaveCount(1);
+    await expect(page.locator('#suggestion-text')).toHaveText('Drop the Sunday run');
+    await page.click('#suggestion-yes');
+    await expect(page.locator('#suggestion')).toBeHidden();
+    await page.reload();
+    await openSchedule(page);
+    await expect(page.locator('#schedule-items li')).toHaveCount(1);
+    await expect(page.locator('#why')).toBeVisible();
+    await expect(page.locator('#suggestion')).toBeHidden();
+    expect(puts).toEqual([]);
+  });
+
+  test('shows suggestion text as text', async ({ page }) => {
+    await mockRepo(page, withSuggestions(suggestionsFile(
+      '- [ ] %% id:s3 asked:2026-11-28 %%',
+      '- [ ] Try <b>bold</b> & more %% id:s4 asked:2026-11-28 %%',
+    )));
+    await openSchedule(page);
+    await expect(page.locator('#suggestion-text')).toHaveText('Try <b>bold</b> & more');
+    await expect(page.locator('#suggestion b')).toHaveCount(0);
+  });
+
+  test('shows nothing on another day', async ({ page }) => {
+    await mockRepo(page, withSuggestions());
+    await openSchedule(page);
+    await expect(page.locator('#suggestion')).toBeVisible();
+    await page.locator('#day-next').click();
+    await expect(page.locator('#suggestion')).toBeHidden();
+    await page.locator('#day-prev').click();
+    await expect(page.locator('#suggestion')).toBeVisible();
+    await view(page, 'week').click();
+    await expect(page.locator('#suggestion')).toBeHidden();
+    await view(page, 'goals').click();
+    await expect(page.locator('#suggestion')).toBeHidden();
   });
 });
 

@@ -109,6 +109,20 @@
           </form>
           <button id="why-later" class="text-btn" type="button">Not now</button>
         </section>
+        <section id="suggestion" class="why suggestion" aria-labelledby="suggestion-label" hidden>
+          <h3 id="suggestion-label" class="why-heading suggestion-label">Suggestion</h3>
+          <p id="suggestion-text" class="why-text suggestion-text"></p>
+          <form id="suggestion-form" class="why-form" hidden>
+            <label class="visually-hidden" for="suggestion-answer">Your version</label>
+            <textarea id="suggestion-answer" rows="3" maxlength="400" autocomplete="off"></textarea>
+            <button id="suggestion-send" class="send" type="submit" disabled>Send</button>
+          </form>
+          <div class="suggestion-actions">
+            <button id="suggestion-no" class="text-btn" type="button">No</button>
+            <button id="suggestion-edit" class="text-btn" type="button" aria-expanded="false" aria-controls="suggestion-form">Edit</button>
+            <button id="suggestion-yes" class="send" type="button">Yes</button>
+          </div>
+        </section>
         <p id="week-focus" class="week-focus" hidden></p>
         <ul id="week-days" class="week-days" aria-label="Week" hidden></ul>
         <p id="day-draft" class="day-draft" hidden>Draft from the week plan. Not planned in full yet.</p>
