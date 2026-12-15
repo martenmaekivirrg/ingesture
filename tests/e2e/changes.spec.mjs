@@ -1,4 +1,5 @@
 // Skip and Move: the screen changes at once, and one request follows a minute after the last tap.
+import { createHash } from 'node:crypto';
 import { test, expect } from '@playwright/test';
 
 const SETTINGS = { owner: 'martenmaekivirrg', repo: 'm6nsa-vault', branch: 'main', token: 'test-token' };
@@ -12,25 +13,55 @@ const FILE = [
   '',
 ].join('\n');
 
-async function mockRepo(page, files) {
+// Git's id for a file's content, as GitHub reports it in `sha`.
+const blobSha = (text) => {
+  const bytes = Buffer.from(text, 'utf8');
+  return createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+};
+
+// Answers like GitHub's contents API. `puts` holds the files written, not every attempt: an upload
+// repeated after a lost answer is refused (422) and then recognised by the app as already there.
+// loseAnswer(path): true keeps that upload but never answers it, as when the app closes mid-upload.
+async function mockRepo(page, files, loseAnswer = () => false) {
   const puts = [];
   await page.route('https://api.github.com/**', async (route) => {
     const req = route.request();
     const path = decodeURIComponent(new URL(req.url()).pathname.slice(CONTENTS.length));
     if (req.method() === 'PUT') {
-      const text = Buffer.from(JSON.parse(req.postData()).content, 'base64').toString('utf8');
+      const body = JSON.parse(req.postData());
+      // Without the sha of the file it replaces, a PUT can only create a file.
+      if (files[path] !== undefined && !body.sha) {
+        await route.fulfill({ status: 422, contentType: 'application/json', body: '{"message":"Invalid request. \\"sha\\" wasn\'t supplied."}' });
+        return;
+      }
+      const text = Buffer.from(body.content, 'base64').toString('utf8');
       puts.push({ path, text });
       files[path] = text;
+      if (loseAnswer(path)) return;
       await route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ content: { path } }) });
       return;
     }
-    if (files[path] === undefined) { await route.fulfill({ status: 404, contentType: 'application/json', body: '{"message":"Not Found"}' }); return; }
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ path, sha: 's', encoding: 'base64', content: Buffer.from(files[path], 'utf8').toString('base64') }) });
+    if (files[path] === undefined) {
+      // A folder answers with its files; one with none does not exist (git keeps no empty folders).
+      const inFolder = Object.keys(files).filter((f) => f.startsWith(`${path}/`) && !f.slice(path.length + 1).includes('/'));
+      if (!inFolder.length) { await route.fulfill({ status: 404, contentType: 'application/json', body: '{"message":"Not Found"}' }); return; }
+      const entries = inFolder.map((f) => ({ name: f.split('/').pop(), path: f, type: 'file', sha: blobSha(files[f]) }));
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(entries) });
+      return;
+    }
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ path, sha: blobSha(files[path]), encoding: 'base64', content: Buffer.from(files[path], 'utf8').toString('base64') }) });
   });
   return puts;
 }
 
 const requestsIn = (puts) => puts.filter((p) => p.path.startsWith('schedule/inbox/'));
+const queued = (page) => page.evaluate(() => new Promise((resolve) => {
+  const req = indexedDB.open('ingesture', 1);
+  req.onsuccess = () => {
+    const count = req.result.transaction('queue').objectStore('queue').count();
+    count.onsuccess = () => { req.result.close(); resolve(count.result); };
+  };
+}));
 const row = (page, id) => page.locator(`li[data-id="${id}"]`);
 
 async function open(page) {
@@ -137,4 +168,23 @@ test('a change not sent before a reload is sent after it', async ({ page }) => {
   await open(page);
   await page.clock.runFor(61000);
   await expect.poll(() => requestsIn(puts).length).toBe(1);
+});
+
+test('a request whose answer was lost is filed once', async ({ page }) => {
+  // The request reaches GitHub, but the app closes before the answer comes back.
+  let lost = false;
+  const loseFirstRequest = (path) => {
+    if (lost || !path.startsWith('schedule/inbox/')) return false;
+    lost = true;
+    return true;
+  };
+  const puts = await mockRepo(page, { [DAY]: FILE }, loseFirstRequest);
+  await open(page);
+  await row(page, 'e2').locator('.skip').click();
+  await page.clock.runFor(61000);
+  await expect.poll(() => requestsIn(puts).length).toBe(1);
+  await page.reload();
+  // Still queued on the phone, so it is uploaded again on start; GitHub already has it.
+  await expect.poll(() => queued(page)).toBe(0);
+  expect(requestsIn(puts)).toHaveLength(1);
 });
