@@ -31,6 +31,11 @@ async function mockRepo(page, files) {
     if (req.method() === 'GET') {
       log.gets.push(path);
       const f = files[path];
+      const kids = Object.keys(files).filter((k) => k.startsWith(`${path}/`) && !k.slice(path.length + 1).includes('/'));
+      if (!f && kids.length) {
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(kids.map((k) => ({ name: k.split('/').pop(), path: k, type: 'file', sha: files[k].sha }))) });
+        return;
+      }
       if (!f) { await route.fulfill({ status: 404, contentType: 'application/json', body: '{"message":"Not Found"}' }); return; }
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ path, sha: f.sha, encoding: 'base64', content: b64(f.text) }) });
       return;
@@ -136,6 +141,18 @@ test('a question sent offline waits on the phone', async ({ page }) => {
   const row = rowFor(page, 'Is this kept?');
   await expect(row).toContainText('waiting');
   await expect(row).toContainText('not sent yet');
+});
+
+test('an answer to a question another device sent is listed and opens', async ({ page }) => {
+  const elsewhere = '2026-12-06-170405-ask';
+  const files = { [`ask/2026/12/${elsewhere}.md`]: { text: ANSWER, sha: 'e1' } };
+  const log = await mockRepo(page, files);
+  await page.goto('/?tab=ask');
+  const row = rowFor(page, 'What did Maltz say about self-image?');
+  await expect(row).toContainText('answered · 18:05');
+  await row.getByRole('button').click();
+  await expect(page.locator('#answer-sheet')).toContainText('Maltz says your self-image');
+  expect(log.puts).toHaveLength(0); // listing answers never sends anything
 });
 
 // ---------- Review list (weekly vault check-up) ----------

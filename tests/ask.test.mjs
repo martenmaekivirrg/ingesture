@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { answerPath, parseAnswer, askState, renderAnswer, rememberQuestion, ASK_LATE_MS, ASK_KEEP } from '../lib/ask.mjs';
+import { answerPath, parseAnswer, askState, renderAnswer, rememberQuestion, ASK_LATE_MS, ASK_KEEP, answerFolders, unknownAnswers, mergeElsewhere } from '../lib/ask.mjs';
 
 // The answer file the filing routine writes (design 1b).
 const ANSWER = `---
@@ -96,4 +96,110 @@ test('rememberQuestion keeps the newest 10 and replaces by id', () => {
   assert.equal(list.length, ASK_KEEP);
   assert.deepEqual(list.find((e) => e.id === 'q5'), { id: 'q5', text: 'five', sent: true });
   assert.equal(list.indexOf(list.find((e) => e.id === 'q5')), 7, 'a replaced entry keeps its place');
+});
+
+// ---------- answers to questions another device sent (the widget) ----------
+
+test('answerFolders: this month and last month in Tallinn time', () => {
+  // 2026-12-31T22:30Z is 2027-01-01 00:30 in Tallinn.
+  assert.deepEqual(answerFolders(Date.parse('2026-12-31T22:30:00Z')), ['ask/2027/01', 'ask/2026/12']);
+  assert.deepEqual(answerFolders(Date.parse('2026-12-16T10:00:00Z')), ['ask/2026/12', 'ask/2026/11']);
+});
+
+const file = (stem, ext = 'md') => ({ name: `${stem}.${ext}`, path: `ask/x/${stem}.${ext}`, type: 'file' });
+const NOW = Date.parse('2026-12-16T10:00:00Z');
+
+test('unknownAnswers skips known stems, non-.md files and old answers', () => {
+  const list = [{ id: 'a', stem: '2026-12-16-090000-ask' }];
+  const entries = [
+    file('2026-12-16-090000-ask'),        // known
+    file('2026-12-15-120000-ask', 'txt'), // not markdown
+    file('2026-12-01-120000-ask'),        // older than 7 days
+    file('2026-12-12-120000-ask'),
+    file('2026-12-16-100000-ask'),
+    { name: 'sub', path: 'ask/x/sub', type: 'dir' },
+  ];
+  assert.deepEqual(unknownAnswers(list, entries, NOW, { days: 7 }), [
+    'ask/x/2026-12-16-100000-ask.md',
+    'ask/x/2026-12-12-120000-ask.md',
+  ]);
+});
+
+test('unknownAnswers: the 7 days count in Tallinn dates, inclusive of the 7th day back', () => {
+  const entries = [file('2026-12-09-000100-ask'), file('2026-12-08-235959-ask')];
+  assert.deepEqual(unknownAnswers([], entries, NOW), ['ask/x/2026-12-09-000100-ask.md']);
+});
+
+test('unknownAnswers keeps the newest ASK_KEEP', () => {
+  const entries = Array.from({ length: 14 }, (_, i) => file(`2026-12-15-${String(100000 + i)}-ask`));
+  const out = unknownAnswers([], entries, NOW);
+  assert.equal(out.length, ASK_KEEP);
+  assert.equal(out[0], 'ask/x/2026-12-15-100013-ask.md');
+});
+
+// Stems are dated like the real ones: own0 is the phone's newest question, own9 its oldest, and
+// every elsewhere entry is newer than every own one (the list is sorted newest first by stem).
+const own = (n, extra = {}) => ({ id: `own${n}`, stem: `2026-12-15-23${String(59 - n).padStart(2, '0')}00-ask`, text: `q${n}`, sent: true, ...extra });
+const elsewhere = (n) => ({ id: `el${n}`, stem: `2026-12-16-12000${n}-ask`, text: `e${n}`, sent: true, answer: { question: `e${n}` }, from: 'elsewhere' });
+
+test('mergeElsewhere keeps an own waiting entry in a full list', () => {
+  const list = [...Array.from({ length: 9 }, (_, i) => own(i, { answer: {} })), own(9)]; // oldest is waiting
+  const out = mergeElsewhere(list, [elsewhere(1), elsewhere(2)]);
+  assert.equal(out.length, ASK_KEEP);
+  assert.ok(out.some((e) => e.id === 'own9'));
+  assert.deepEqual(out.slice(0, 2).map((e) => e.id), ['el2', 'el1']);
+});
+
+test('mergeElsewhere keeps an own unsent entry and drops answered ones, oldest first', () => {
+  const list = [own(0, { sent: false }), ...Array.from({ length: 9 }, (_, i) => own(i + 1, { answer: {} }))];
+  const out = mergeElsewhere(list, [elsewhere(1)]);
+  assert.deepEqual(out.map((e) => e.id), ['el1', 'own0', 'own1', 'own2', 'own3', 'own4', 'own5', 'own6', 'own7', 'own8']);
+});
+
+test('mergeElsewhere adds nothing that does not fit when every own entry is unanswered', () => {
+  const list = Array.from({ length: 10 }, (_, i) => own(i));
+  assert.deepEqual(mergeElsewhere(list, [elsewhere(1)]), list);
+});
+
+test('mergeElsewhere skips known ids and keeps newest-first order', () => {
+  const out = mergeElsewhere([own(0, { answer: {} })], [elsewhere(2), elsewhere(1), own(0)]);
+  assert.deepEqual(out.map((e) => e.id), ['el2', 'el1', 'own0']);
+});
+
+// ---------- the reviewer's scenario: a busy Ask day must not make the list churn ----------
+
+const dayStem = (i) => `2026-12-16-09${String(i).padStart(2, '0')}00-ask`;
+
+test('15 answered questions in one day: the newest 10 are kept and nothing is fetched back', () => {
+  let list = [];
+  for (let i = 3; i <= 17; i++) {
+    list = rememberQuestion(list, { id: dayStem(i), stem: dayStem(i), text: `q${i}`, sent: true, answer: {} });
+  }
+  assert.deepEqual(list.map((e) => e.stem), Array.from({ length: 10 }, (_, k) => dayStem(17 - k)));
+  const entries = Array.from({ length: 15 }, (_, k) => file(dayStem(3 + k)));
+  // The 5 evicted answers are still in the vault, but older than the whole full list.
+  assert.deepEqual(unknownAnswers(list, entries, NOW), []);
+  for (let show = 0; show < 3; show++) {
+    const again = mergeElsewhere(list, []);
+    assert.deepEqual(again.map((e) => e.stem), list.map((e) => e.stem));
+  }
+});
+
+test('rememberQuestion evicts the oldest stem, not the tail of whatever order the list had', () => {
+  const full = Array.from({ length: ASK_KEEP }, (_, k) => ({ id: `e${k}`, stem: dayStem(20 + k) })); // 20 is the oldest, listed first
+  const out = rememberQuestion(full, { id: 'new', stem: dayStem(50) });
+  assert.equal(out[0].id, 'new');
+  assert.equal(out.length, ASK_KEEP);
+  assert.ok(!out.some((e) => e.id === 'e0'), 'the oldest one went');
+});
+
+test('mergeElsewhere sorts newest first before trimming, so an older incoming answer is the one dropped', () => {
+  const list = Array.from({ length: ASK_KEEP }, (_, i) => own(i, { answer: {} }));
+  const old = { id: 'old', stem: '2026-12-10-100000-ask', text: 'o', sent: true, answer: {}, from: 'elsewhere' };
+  assert.deepEqual(mergeElsewhere(list, [old]).map((e) => e.id), list.map((e) => e.id));
+});
+
+test('unknownAnswers still fetches older answers while the list has room', () => {
+  const list = [{ id: 'a', stem: dayStem(17) }];
+  assert.deepEqual(unknownAnswers(list, [file(dayStem(3))], NOW), [`ask/x/${dayStem(3)}.md`]);
 });

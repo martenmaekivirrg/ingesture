@@ -21,6 +21,23 @@ https://martenmaekivirrg.github.io/ingesture/?tab=<ingest|schedule|ask>&focus=1#
 - The text is trimmed and cut at 2,000 characters (the status line says when). Empty text is ignored. A share from another app (`?shared=1`) wins over it.
 - The address is cleared at once, so a reload does not add the text again.
 
+## Sending from the widget
+
+The My Day widget on the phone sends without opening the app. Tap Ingest, Schedule or Ask, say or type the text, tap Send:
+
+1. The widget creates an event in the hidden "Ingesture inbox" Google calendar, through Claude's Google Calendar connector. The event's title is the tab (`ingest`, `schedule` or `ask`), its description the text. No token is kept in the widget.
+2. Google pings the relay (a Supabase Edge Function, see `relay/README.md`). The relay writes the capture into the vault, `inbox/` or `schedule/inbox/`, with the same file names and commit messages as the app, then deletes the event. This takes about a second.
+3. The vault's workflows file or plan it as for any capture. An Ask answer shows up in the app's Ask tab the next time you open it, with the questions you sent elsewhere.
+
+The widget shows "Sent to <tab>" for 15 minutes; tapping that row opens the tab in the app. If Android asks before the first send, the button says "Tap again" (or "Send") for 20 seconds.
+
+**Where it can get stuck.** Anything that could not be filed stays as an event in the inbox calendar, so nothing is lost, and the widget shows "N captures not filed yet" once one has waited over 3 minutes. Likely causes and fixes:
+
+- **The ping channel ran out** (it lives 2 days; a daily timer renews it at 03:17 UTC, which is 05:17 in Tallinn in winter and 06:17 in summer). Renew it by hand: see "Renew the ping channel by hand" in `relay/README.md`. The renewal also files whatever was waiting.
+- **The GitHub token expired.** Make a new fine-grained token (write access to `m6nsa-vault` contents only) and replace `GITHUB_TOKEN` under Edge Functions → Secrets. GitHub lists the expiry date under Settings → Developer settings → Fine-grained tokens. Then run `/drain`.
+- **The Google refresh token stopped working** (it was revoked, or the OAuth app is still in testing mode, where tokens expire after 7 days). Run `node scripts/google-auth.mjs` again and replace `GOOGLE_REFRESH_TOKEN`.
+- **The Supabase project paused.** A free project pauses after a week with no use; a daily keep-alive call prevents that. If it paused anyway, restore it in the Supabase dashboard.
+
 ```
 npm test               # unit tests (Node 24)
 npx playwright test    # browser tests

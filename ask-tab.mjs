@@ -2,8 +2,8 @@
 // routine writes the answer to ask/YYYY/MM/<stem>.md and this tab picks it up. The phone keeps
 // its last 10 questions (and their answers, for reading offline) in localStorage.
 
-import { getFile } from './lib/github.mjs';
-import { answerPath, parseAnswer, askState, renderAnswer, rememberQuestion, askCheckMs } from './lib/ask.mjs';
+import { getFile, listDir } from './lib/github.mjs';
+import { answerPath, parseAnswer, askState, renderAnswer, rememberQuestion, askCheckMs, answerFolders, unknownAnswers, mergeElsewhere } from './lib/ask.mjs';
 import { reviewPath, reviewWeeks, parseReview, decisionsText } from './lib/review.mjs';
 import { todayTallinn } from './lib/schedule.mjs';
 
@@ -84,6 +84,9 @@ export function createAskTab({ root, sheet, getSettings, fetchFn, setStatus, enq
   };
   let timer = null;
   let checking = false;
+  // Set by show(): the folder scan for questions sent from elsewhere runs once per tab show,
+  // never on the 5 s fast loop (it costs a listing per folder).
+  let scanElsewhere = false;
 
   // ---------- the list ----------
 
@@ -133,12 +136,40 @@ export function createAskTab({ root, sheet, getSettings, fetchFn, setStatus, enq
         const answer = parseAnswer(r.text);
         if (answer) update(entry.id, { answer });
       }
+      if (scanElsewhere) {
+        scanElsewhere = false;
+        await addElsewhere(s);
+      }
     } finally {
       checking = false;
       draw();
       const waiting = waitingEntries();
       if (waiting.length) timer = setTimeout(() => { if (visible()) check(); }, askCheckMs(waiting, Date.now()));
     }
+  }
+
+  // Questions sent from the widget never entered this phone's list: list the recent answer files
+  // it does not know and add them as already answered. Nothing here sends or queues anything.
+  async function addElsewhere(s) {
+    const now = Date.now();
+    const entries = [];
+    for (const folder of answerFolders(now)) {
+      const r = await listDir(fetchFn, { ...s, path: folder });
+      if (r.ok) entries.push(...r.entries);
+    }
+    // Newest first; the whole batch is merged and written once, and never pushes out this
+    // phone's own unanswered questions (see mergeElsewhere).
+    const found = [];
+    for (const path of unknownAnswers(readList(), entries, now)) {
+      const r = await getFile(fetchFn, { ...s, path });
+      if (!r.ok) continue;
+      const answer = parseAnswer(r.text);
+      if (!answer) continue;
+      const stem = path.split('/').pop().replace(/\.md$/, '');
+      found.push({ id: stem, stem, text: answer.question, sent: true, sentAt: answer.asked, asked: answer.asked, answer, from: 'elsewhere' });
+    }
+    // Read the list again: a question may have been sent or answered while the files loaded.
+    if (found.length) writeList(mergeElsewhere(readList(), found));
   }
 
   const visible = () => document.visibilityState === 'visible' && !root.hidden;
@@ -310,6 +341,7 @@ export function createAskTab({ root, sheet, getSettings, fetchFn, setStatus, enq
     async show() {
       draw();
       drawReview();
+      scanElsewhere = true;
       await Promise.all([check(), loadReview()]);
     },
     /** The queue uploaded these items: mark the questions among them sent, under their final stem. */
