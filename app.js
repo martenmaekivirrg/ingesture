@@ -5,6 +5,7 @@ import { createAskTab, ASK_COPY } from './ask-tab.mjs';
 import { resizeToJpegB64 } from './lib/image.mjs';
 import { coalesce } from './lib/sender.mjs';
 import { originalExt, tooLarge, isImage } from './lib/fileupload.mjs';
+import { linkText, appendText } from './lib/linktext.mjs';
 
 const SETTINGS_KEY = 'ingesture.settings';
 const DEFAULTS = { owner: 'martenmaekivirrg', repo: 'm6nsa-vault', branch: 'main', token: '' };
@@ -21,6 +22,8 @@ const el = {
 
 // Read before takeShared() clears the address: tab, focus=1, view=checklist (app shortcuts).
 const params = new URLSearchParams(location.search);
+// #text= (or ?text=) from a link, e.g. the "My Day" widget. A share (?shared=1) wins over it.
+const fromLink = params.get('shared') === '1' ? null : linkText(location.search, location.hash);
 
 const store = idbStore();
 // photo: the one shown; extraPhotos: the rest of a share of several images (each becomes its own capture).
@@ -323,7 +326,8 @@ const tabs = createTabs({
 // ---------- shared from another app (filled in by sw.js) ----------
 
 async function takeShared() {
-  if (new URLSearchParams(location.search).get('shared') !== '1') return;
+  // params, not location.search: the start-up code may already have cleared the address (#text=).
+  if (params.get('shared') !== '1') return;
   history.replaceState(null, '', location.pathname);
   const shared = await readSharedOnce();
   if (!shared) return;
@@ -362,6 +366,32 @@ function readSharedOnce() {
   });
 }
 
+// ---------- text from a link ----------
+
+const boxes = { ingest: el.text, schedule: $('schedule-text'), ask: $('ask-text') };
+
+// Puts the text below any draft in the open tab's box; never sends it. The input event lets
+// each tab enable its own Send button, as if the text had been typed.
+function fillFromLink(text) {
+  const box = boxes[tabs.current] ?? el.text;
+  box.value = appendText(box.value, text);
+  box.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+// Says the text was cut, unless the line already shows an error, which matters more.
+function reportCut() {
+  if (!statusLines[tabs.current].classList.contains('error')) setStatus('Text cut to 2,000 characters.', '', tabs.current);
+}
+
+// An app that is already open is not reloaded when a link changes only the fragment (#text=).
+window.addEventListener('hashchange', () => {
+  const found = linkText('', location.hash);
+  history.replaceState(null, '', location.pathname + location.search);
+  if (!found) return;
+  fillFromLink(found.text);
+  if (found.cut) reportCut();
+});
+
 // ---------- start ----------
 
 window.addEventListener('online', () => {
@@ -374,14 +404,18 @@ if ('serviceWorker' in navigator) {
 }
 
 (async () => {
-  if (params.has('tab') || params.has('focus') || params.has('view')) {
-    history.replaceState(null, '', location.pathname); // a reload must not jump again
+  if (params.has('tab') || params.has('focus') || params.has('view') || params.has('text') || location.hash) {
+    // Also drops the #text= fragment: a reload must not jump again or add the text again.
+    history.replaceState(null, '', location.pathname);
   }
+  if (fromLink) fillFromLink(fromLink.text);
   // ?focus=1 (home-screen shortcut): the cursor is in the box, ready for Wispr Flow.
-  if (params.get('focus') === '1') ({ schedule: $('schedule-text'), ask: $('ask-text') }[tabs.current] ?? el.text).focus();
+  if (params.get('focus') === '1') (boxes[tabs.current] ?? el.text).focus();
   await tabs.ready;
   await takeShared();
   updateSendButton();
   if (!settings.token && !el.settings.open) openSettings();
   else await sendQueued();
+  // Last, so the tab's loading and sending messages do not replace this one.
+  if (fromLink?.cut) reportCut();
 })();

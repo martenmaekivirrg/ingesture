@@ -8,6 +8,19 @@ A small installable web app for capturing a thought (typed, or dictated with the
 
 The **Schedule** tab plans your day: type what is on your mind, and a scheduled Claude run in the vault repository turns it into calendar events and tasks. Every block counts as done once it has ended, unless you untick it as skipped; changes save by themselves. It needs that routine and your own Google OAuth client; it does nothing without them.
 
+## Opening the app with text (link contract)
+
+Another app, such as a Home-screen widget, can hand over finished text (a dictated transcript) by opening:
+
+```
+https://martenmaekivirrg.github.io/ingesture/?tab=<ingest|schedule|ask>&focus=1#text=<URL-encoded text>
+```
+
+- The text goes into that tab's box (with no valid `tab`, the tab that opens anyway), below any draft. It is **never sent**: you check it and tap Send.
+- Put the text in the fragment, `#text=`: a browser never sends the fragment to the server, so the words stay out of its logs. `?text=` also works, but is not preferred.
+- The text is trimmed and cut at 2,000 characters (the status line says when). Empty text is ignored. A share from another app (`?shared=1`) wins over it.
+- The address is cleared at once, so a reload does not add the text again.
+
 ```
 npm test               # unit tests (Node 24)
 npx playwright test    # browser tests

@@ -215,6 +215,73 @@ test('?focus=1 opens Ingest with the cursor in the text box', async ({ page }) =
   await expect(page).toHaveURL(/\/$/); // a reload must not jump again
 });
 
+// Link contract for the "My Day" widget: ?tab=…&focus=1#text=<transcript> fills the box, never sends.
+test('a #text= link fills the Schedule box and does not send it', async ({ page }) => {
+  await withToken(page);
+  const puts = await mockGitHub(page, 404);
+  await page.goto('/?tab=schedule&focus=1#text=hello%20world');
+  await expect(page.locator('#schedule-text')).toHaveValue('hello world');
+  await expect(page.locator('#schedule-text')).toBeFocused();
+  await expect(page.locator('#schedule-send')).toBeEnabled();
+  await expect(page).toHaveURL(/\/$/); // query and fragment both cleared
+  expect(puts.filter((p) => p.body.content)).toEqual([]);
+});
+
+test('reloading after a #text= link does not insert the text again', async ({ page }) => {
+  await withToken(page);
+  await mockGitHub(page, 404);
+  await page.goto('/?tab=schedule&focus=1#text=hello%20world');
+  await expect(page.locator('#schedule-text')).toHaveValue('hello world');
+  await page.reload(); // opens the remembered tab: a tab from a link is not remembered
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.locator('#schedule-text')).toHaveValue('');
+  await expect(page.locator('#text')).toHaveValue('');
+});
+
+test('a #text= link with no tab fills the box of the tab that opens', async ({ page }) => {
+  await withToken(page);
+  await mockGitHub(page, 201);
+  await page.goto('/#text=just%20a%20thought');
+  await expect(page.locator('#text')).toHaveValue('just a thought');
+  await expect(page.locator('#send')).toBeEnabled();
+  await expect(page).toHaveURL(/\/$/);
+});
+
+test('a #text= link with an unknown tab fills the box of the tab that opens', async ({ page }) => {
+  await withToken(page);
+  await mockGitHub(page, 201);
+  await page.goto('/?tab=bogus#text=x');
+  await expect(page.locator('#text')).toHaveValue('x');
+});
+
+test('?text= also works, and the address is cleared', async ({ page }) => {
+  await withToken(page);
+  await mockGitHub(page, 404);
+  await page.goto('/?tab=ask&text=from%20query');
+  await expect(page.locator('#ask-text')).toHaveValue('from query');
+  await expect(page).toHaveURL(/\/$/);
+});
+
+// An app that is already open is not reloaded when only the fragment changes.
+test('a #text= link while the app is open goes below the draft', async ({ page }) => {
+  await withToken(page);
+  await mockGitHub(page, 201);
+  await page.goto('/');
+  await page.fill('#text', 'my draft');
+  await page.evaluate(() => { location.hash = 'text=second%20thought'; });
+  await expect(page.locator('#text')).toHaveValue('my draft\nsecond thought');
+  await expect(page).toHaveURL(/\/$/);
+});
+
+test('a #text= link longer than 2,000 characters is cut, and the status line says so', async ({ page }) => {
+  await withToken(page);
+  await mockGitHub(page, 404);
+  await page.goto(`/?tab=ask#text=${'a'.repeat(2500)}`);
+  await expect(page.locator('#ask-text')).toHaveValue('a'.repeat(2000));
+  await expect(page.locator('#ask-status')).toHaveText('Text cut to 2,000 characters.');
+  await expect(page.locator('#ask-send')).toBeEnabled();
+});
+
 test('there is no microphone, language switch or Journal chip any more', async ({ page }) => {
   await withToken(page);
   await page.goto('/');
@@ -247,6 +314,20 @@ test.describe('with the service worker', () => {
     const [item] = await queuedItems(page);
     expect(item.stem).toMatch(/-share$/);
     expect(item.md).toContain('source: share\nurl: "https://fs.blog/first-principles/"\n');
+  });
+
+  test('a share wins over #text= link text', async ({ page }) => {
+    await page.goto('/');
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    await page.reload(); // now controlled by the worker
+    await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+    await page.evaluate(async () => {
+      const fd = new FormData();
+      fd.append('text', 'Shared words');
+      await fetch('./share', { method: 'POST', body: fd });
+    });
+    await page.goto('/?shared=1#text=link%20words');
+    await expect(page.locator('#text')).toHaveValue('Shared words');
   });
 
   async function controlled(page) {
