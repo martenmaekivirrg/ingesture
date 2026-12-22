@@ -1,12 +1,12 @@
 // Ingesture service worker: offline app shell + Android share target.
 // Docs: MDN share_target ("Receiving share data using POST"), checked 2026-11-24 via Context7.
 
-const CACHE = 'ingesture-v23';
+const CACHE = 'ingesture-v24';
 const SHELL = [
   './', './index.html', './app.css', './app.js', './manifest.webmanifest',
   './lib/capture.mjs', './lib/github.mjs', './lib/queue.mjs', './lib/image.mjs', './lib/sender.mjs',
-  './lib/schedule.mjs', './lib/requests.mjs', './lib/week.mjs', './lib/notefile.mjs', './lib/gym.mjs', './lib/session.mjs', './lib/cardio.mjs', './lib/ask.mjs', './lib/review.mjs', './lib/goals.mjs', './lib/preferences.mjs', './lib/suggestions.mjs', './lib/fileupload.mjs', './lib/changes.mjs', './lib/daysummary.mjs', './lib/linktext.mjs', './lib/bone.mjs', './lib/day.mjs', './lib/talk.mjs',
-  './look-first.js', './look.mjs', './shell.mjs', './talk.mjs', './learned.mjs', './schedule-tab.mjs', './block-sheet.mjs', './ask-tab.mjs',
+  './lib/schedule.mjs', './lib/requests.mjs', './lib/week.mjs', './lib/notefile.mjs', './lib/gym.mjs', './lib/session.mjs', './lib/cardio.mjs', './lib/ask.mjs', './lib/review.mjs', './lib/goals.mjs', './lib/preferences.mjs', './lib/suggestions.mjs', './lib/fileupload.mjs', './lib/changes.mjs', './lib/daysummary.mjs', './lib/linktext.mjs', './lib/bone.mjs', './lib/day.mjs', './lib/talk.mjs', './lib/calendar-login.mjs', './lib/calendar-api.mjs', './lib/calendar-trial.mjs',
+  './look-first.js', './look.mjs', './shell.mjs', './talk.mjs', './learned.mjs', './schedule-tab.mjs', './block-sheet.mjs', './ask-tab.mjs', './calendar-settings.mjs',
   './icons/icon-192.png', './icons/icon-512.png',
 ];
 
@@ -61,8 +61,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Never cache GitHub API calls or anything that isn't a GET.
-  if (event.request.method !== 'GET' || url.hostname === 'api.github.com') return;
+  // Never cache GitHub API calls, the calendar service or anything that isn't a GET.
+  if (event.request.method !== 'GET' || url.hostname === 'api.github.com' || url.hostname.endsWith('.supabase.co')) return;
 
   // The app's own files: network first, so a new version arrives as soon as it is
   // published; the cache is only the offline fallback. No version bump needed.

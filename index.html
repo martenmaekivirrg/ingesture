@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' blob: data:; connect-src 'self' https://api.github.com; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' blob: data:; connect-src 'self' https://api.github.com https://zsyiccfbawwxebnysvzt.supabase.co; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
   <title>Ingesture</title>
   <meta name="description" content="Capture thoughts into Obsidian and plan your day.">
   <meta name="theme-color" content="#060B10">
@@ -280,6 +280,24 @@
         <button id="close-settings" class="plain" type="button">Cancel</button>
         <button id="save-settings" class="do" type="submit">Save</button>
       </div>
+    </form>
+    <form id="calendar-form" class="settings-part" aria-labelledby="calendar-title">
+      <h3 id="calendar-title">Google Calendar</h3>
+      <div id="calendar-out">
+        <p class="help">Sign in once to let this phone change your calendar.</p>
+        <label>Email <input id="calendar-email" type="email" required autocomplete="username" spellcheck="false"></label>
+        <label>Password <input id="calendar-password" type="password" required autocomplete="current-password"></label>
+        <div class="dialog-actions"><button id="calendar-sign-in" class="plain" type="submit">Sign in</button></div>
+      </div>
+      <div id="calendar-in" hidden>
+        <p class="help">Signed in as <span id="calendar-who"></span>.</p>
+        <p class="help">The speed test makes one event in your Schedule calendar, a month ahead at 03:00, moves it back and forth 20 times and deletes it. Keep the app open until it ends.</p>
+        <div class="dialog-actions">
+          <button id="calendar-sign-out" class="plain" type="button">Sign out</button>
+          <button id="calendar-try" class="plain" type="button">Run the speed test</button>
+        </div>
+      </div>
+      <p id="calendar-status" class="help" role="status"></p>
     </form>
   </dialog>
 

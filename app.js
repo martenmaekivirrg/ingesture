@@ -5,6 +5,7 @@ import { createAskTab, answerNode, ASK_COPY } from './ask-tab.mjs';
 import { createTalk } from './talk.mjs';
 import { createShell } from './shell.mjs';
 import { createLook } from './look.mjs';
+import { createCalendarSettings } from './calendar-settings.mjs';
 import { routeOf, boxLabel } from './lib/talk.mjs';
 import { resizeToJpegB64 } from './lib/image.mjs';
 import { coalesce } from './lib/sender.mjs';
@@ -50,12 +51,14 @@ function saveSettings(s) {
 }
 
 let settings = loadSettings();
+const calendarSettings = createCalendarSettings();
 
 function openSettings() {
   el.owner.value = settings.owner;
   el.repo.value = settings.repo;
   el.branch.value = settings.branch;
   el.token.value = settings.token;
+  calendarSettings.show();
   if (!el.settings.open) el.settings.showModal();
 }
 
