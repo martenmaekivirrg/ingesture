@@ -1,5 +1,6 @@
-// The block sheet (stage 4): tapping a block opens its details; gym and cardio blocks get loggers.
+// A block in focus grows in the day; one with more to show, like the gym and cardio loggers, gets the screen.
 import { test, expect } from '@playwright/test';
+import { row, openBlock, openDay, panel, status } from './ui.mjs';
 import { readFileSync } from 'node:fs';
 
 const SETTINGS = { owner: 'martenmaekivirrg', repo: 'm6nsa-vault', branch: 'main', token: 'test-token' };
@@ -57,12 +58,10 @@ async function offline(page) {
 
 async function openSchedule(page) {
   await page.goto('/');
-  await page.getByRole('tab', { name: 'Schedule' }).click();
-  await expect(page.locator('#schedule-items li.item').first()).toBeVisible();
+  await expect(page.locator('#schedule-items li.item').first()).toBeAttached();
 }
 
-const sheet = (page) => page.locator('#block-sheet');
-const openBlock = (page, title) => page.getByRole('button', { name: `Open ${title}` }).click();
+const sheet = (page) => page.locator('#place');
 const exercise = (page, name) => sheet(page).locator(`.exercise[data-name="${name}"]`);
 const setRow = (page, name, n) => exercise(page, name).locator('li.set').nth(n - 1);
 const putsTo = (log, path) => log.puts.filter((p) => p.path === path);
@@ -74,55 +73,74 @@ test.beforeEach(async ({ page, context }) => {
 });
 
 test.describe('block sheet', () => {
-  test('the ring ticks and the title opens the sheet', async ({ page }) => {
+  test('a block grows where it stands, and the day stays around it', async ({ page }) => {
     await mockRepo(page, { [DAY]: { text: DAY_FILE, sha: 'sha-d' } });
     await openSchedule(page);
-    const box = page.getByRole('checkbox', { name: /Booker testing/ });
-    await box.click();
-    await expect(box).toBeChecked();
-    await expect(sheet(page)).not.toBeVisible();
     await openBlock(page, 'Booker testing');
-    await expect(sheet(page)).toBeVisible();
-    await expect(sheet(page).locator('#block-sheet-title')).toHaveText('Booker testing');
-    await expect(sheet(page).locator('.sheet-time')).toHaveText('19:55–20:10');
-    await expect(sheet(page).locator('.sheet-kind')).toHaveText('Routine: booker-testing');
+    await expect(row(page, 'e6')).toContainText('19:55–20:10');
+    await expect(row(page, 'e6').locator('#block')).toBeVisible();
+    await expect(page.locator('#block-page')).toBeHidden();
+    await expect(row(page, 'e5')).toBeInViewport(); // dinner, before it
+    await expect(row(page, 'e7')).toBeInViewport();
+    await openBlock(page, 'Dinner'); // straight to another one
+    await expect(row(page, 'e5').locator('#block')).toBeVisible();
+    await expect(row(page, 'e6').locator('.row')).toHaveAttribute('aria-expanded', 'false');
   });
 
-  test('Escape, Close and Back close the sheet', async ({ page }) => {
+  test('a second tap, Escape, the footer and Back close it', async ({ page }) => {
     await mockRepo(page, { [DAY]: { text: DAY_FILE, sha: 'sha-d' } });
     await openSchedule(page);
-    await openBlock(page, 'Dinner');
-    await page.keyboard.press('Escape');
-    await expect(sheet(page)).not.toBeVisible();
-    await openBlock(page, 'Dinner');
-    await sheet(page).getByRole('button', { name: 'Close' }).click();
-    await expect(sheet(page)).not.toBeVisible();
-    await openBlock(page, 'Dinner');
-    await page.goBack();
-    await expect(sheet(page)).not.toBeVisible();
-    await expect(page.locator('#tab-schedule')).toBeVisible(); // Back closed the sheet, not the app
+    const ways = [() => row(page, 'e5').locator('.row').click(), () => page.keyboard.press('Escape'), () => page.click('#nav-out'), () => page.goBack()];
+    for (const close of ways) {
+      await openBlock(page, 'Dinner');
+      await expect(page.locator('#nav-out')).toHaveText('Back to the day');
+      await close();
+      await expect(panel(page)).toBeHidden();
+      await expect(page.locator('#nav-out')).toHaveText('Week');
+      await expect(page.locator('#day-view')).toBeVisible();
+    }
   });
 
-  test('a goal block shows its goal and an ended block its state', async ({ page }) => {
+  test('a goal block names its goal; a block without a description says nothing about it', async ({ page }) => {
     await mockRepo(page, { [DAY]: { text: DAY_FILE, sha: 'sha-d' } });
     await openSchedule(page);
-    await openBlock(page, 'Cambridge: reading feedback (NotebookLM)');
-    await expect(sheet(page).locator('.sheet-kind')).toHaveText('Goal: Cambridge test');
-    await expect(sheet(page).locator('.sheet-state')).toHaveText('To do');
-    await page.keyboard.press('Escape');
+    await openBlock(page, 'Cambridge: reading feedback');
+    await expect(page.locator('#block-about')).toHaveText('Goal: Cambridge test');
     await openBlock(page, 'Breakfast'); // 07:40–08:00 has ended: done by default
-    await expect(sheet(page).locator('.sheet-state')).toHaveText('Done');
+    await expect(row(page, 'e1')).toContainText('Counted as done');
+    await expect(page.locator('#block-about')).toBeHidden();
+  });
+
+  test('a block that has more to show than the day has room for gets the screen', async ({ page }) => {
+    await mockRepo(page, { [DAY]: { text: DAY_FILE, sha: 'sha-d' } });
+    await page.setViewportSize({ width: 412, height: 330 });
+    await openSchedule(page);
+    await openBlock(page, 'Dinner');
+    await expect(page.locator('#block-page')).toBeVisible();
+    await expect(page.locator('#block-title')).toHaveText('Dinner');
+    await expect(page.locator('#nav')).toBeInViewport();
   });
 
   test('a draft block opens read only', async ({ page }) => {
     await mockRepo(page, { [DAY]: { text: DAY_FILE, sha: 'sha-d' }, [PLAN_PATH]: { text: PLAN, sha: 'sha-p' }, [CHEST_PATH]: { text: CHEST, sha: 'sha-c' } });
     await openSchedule(page);
-    await page.locator('#day-next').click();
+    await openDay(page, '2026-12-08');
     await expect(page.locator('#day-draft')).toBeVisible();
-    await openBlock(page, 'Gym – Chest and triceps');
-    await expect(sheet(page).locator('.sheet-state')).toHaveText('Draft from the week plan');
-    await expect(sheet(page).locator('.sheet-body input')).toHaveCount(0);
-    await expect(sheet(page).locator('#move-form')).toBeHidden();
+    await openBlock(page, 'Dinner');
+    await expect(row(page, 'p2')).toContainText('Draft from the week plan');
+    await expect(panel(page).locator('button:visible, input:visible, select:visible')).toHaveCount(0);
+  });
+
+  test('the edges of the screen lead to the blocks before and after', async ({ page }) => {
+    await mockRepo(page, { [DAY]: { text: DAY_FILE, sha: 'sha-d' }, [LEGS_PATH]: { text: LEGS, sha: 'sha-l' }, [CARDIO_PATH]: { text: CARDIO, sha: 'sha-r' } });
+    await openSchedule(page);
+    await openBlock(page, 'Gym – Legs');
+    await expect(page.locator('#block-title')).toHaveText('Gym – Legs');
+    await page.locator('#block-after button').click();
+    await expect(page.locator('#block-title')).toHaveText('Stationary bike');
+    await page.locator('#block-after button').click(); // dinner has little to show: back in the day
+    await expect(page.locator('#block-page')).toBeHidden();
+    await expect(row(page, 'e5').locator('#block')).toBeVisible();
   });
 });
 
@@ -173,14 +191,14 @@ test.describe('gym logger', () => {
     const log = await mockRepo(page, files());
     await openSchedule(page);
     await logSession(page);
-    await expect(page.locator('#schedule-status')).toHaveText('✓ logged in Chest and triceps');
+    await expect(status(page)).toHaveText('✓ logged in Chest and triceps');
     const puts = putsTo(log, CHEST_PATH);
     expect(puts).toHaveLength(1);
     expect(puts[0].text).toContain(`\n${LINE}\n`);
     expect(puts[0].text).toContain('| Incline DB press | 3 × 8–12 | 27.5 kg | 10, 9 | 2026-12-07 |');
     expect(puts[0].text).toContain('| JM press | 3 × 8–12 | 20 kg | 10, 8, 9 | 2026-11-30 |');
     expect(puts[0].body.message).toBe('ingesture: gym Chest and triceps 2026-12-07');
-    await expect(page.getByRole('checkbox', { name: /Gym – Chest and triceps/ })).toBeChecked();
+    await expect(row(page, 'e3')).toHaveAttribute('data-state', 'done');
     await expect.poll(() => putsTo(log, DAY).at(-1)?.text ?? '').toContain('- [x] 16:30–18:00 Gym – Chest and triceps');
     expect(await page.evaluate(() => localStorage.getItem('ingesture.workout.2026-12-07.Chest and triceps'))).toBeNull();
   });
@@ -189,7 +207,7 @@ test.describe('gym logger', () => {
     await mockRepo(page, files());
     await openSchedule(page);
     await logSession(page);
-    await expect(page.locator('#schedule-status')).toHaveText('✓ logged in Chest and triceps');
+    await expect(status(page)).toHaveText('✓ logged in Chest and triceps');
     await openBlock(page, 'Gym – Chest and triceps');
     await expect(exercise(page, 'Bench press').locator('li.set')).toHaveCount(1);
     await expect(setRow(page, 'Bench press', 1).getByLabel('Set 1 weight, kg')).toHaveValue('100');
@@ -206,7 +224,7 @@ test.describe('gym logger', () => {
     });
     await openSchedule(page);
     await logSession(page);
-    await expect(page.locator('#schedule-status')).toHaveText('✓ logged in Chest and triceps');
+    await expect(status(page)).toHaveText('✓ logged in Chest and triceps');
     const puts = putsTo(log, CHEST_PATH);
     expect(puts).toHaveLength(2);
     expect(puts[1].body.sha).toBe('sha-c2');
@@ -221,13 +239,12 @@ test.describe('gym logger', () => {
     await offline(page);
     await setRow(page, 'Incline DB press', 1).getByRole('button', { name: 'Set 1 done' }).click();
     await sheet(page).getByRole('button', { name: 'Finish workout' }).click();
-    await expect(page.locator('#schedule-status')).toHaveText('Offline — the workout is kept on this phone and saved when you are back online.');
+    await expect(status(page)).toHaveText('Offline — the workout is kept on this phone and saved when you are back online.');
     const draft = JSON.parse(await page.evaluate(() => localStorage.getItem('ingesture.workout.2026-12-07.Chest and triceps')));
     expect(draft.finished).toBe(true);
     await page.unroute('https://api.github.com/**');
     const log = await mockRepo(page, files());
     await page.reload();
-    await page.getByRole('tab', { name: 'Schedule' }).click();
     await expect.poll(() => putsTo(log, CHEST_PATH).length).toBe(1);
     expect(putsTo(log, CHEST_PATH)[0].text).toContain('- 2026-12-07: Incline DB press 27.5 kg × 10');
     await expect.poll(() => page.evaluate(() => localStorage.getItem('ingesture.workout.2026-12-07.Chest and triceps'))).toBeNull();
@@ -240,12 +257,11 @@ test.describe('gym logger', () => {
     await setRow(page, 'Pec deck', 1).getByLabel('Set 1 reps').fill('0');
     await sheet(page).getByRole('button', { name: 'Finish workout' }).click();
     await expect(setRow(page, 'Pec deck', 1).getByLabel('Set 1 reps')).toHaveAttribute('aria-invalid', 'true');
-    // The sheet covers the tab's status line, so the reason must be shown inside the sheet.
     const error = sheet(page).locator('.sheet-foot [role="alert"]');
     await expect(error).toHaveText('Some ticked sets need a weight in kg (or empty for bodyweight) and a number of reps.');
     await expect(error).toBeInViewport();
-    await expect(page.locator('#schedule-status')).toHaveText('');
-    await expect(sheet(page)).toBeVisible();
+    await expect(status(page)).toHaveText('');
+    await expect(page.locator('#block-page')).toBeVisible();
     expect(putsTo(log, CHEST_PATH)).toHaveLength(0);
     await setRow(page, 'Pec deck', 1).getByLabel('Set 1 reps').fill('12');
     await expect(error).toHaveText('');
@@ -350,7 +366,7 @@ test.describe('gym logger', () => {
     await (await option(page, 'JM press', 'Skip today')).click();
     await page.keyboard.press('Escape');
     await logSession(page);
-    await expect(page.locator('#schedule-status')).toHaveText('✓ logged in Chest and triceps');
+    await expect(status(page)).toHaveText('✓ logged in Chest and triceps');
     const [put] = putsTo(log, CHEST_PATH);
     expect(put.text).toContain('| JM press | 3 × 8–12 | 20 kg | 10, 8, 9 | 2026-11-30 |');
     expect(put.text).toContain(`\n${LINE}\n`);
@@ -419,7 +435,7 @@ test.describe('gym logger', () => {
     await setRow(page, 'Face pull', 1).getByLabel('Set 1 reps').fill('15'); // ticks itself
     await page.keyboard.press('Escape');
     await logSession(page);
-    await expect(page.locator('#schedule-status')).toHaveText('✓ logged in Chest and triceps');
+    await expect(status(page)).toHaveText('✓ logged in Chest and triceps');
     const [put] = putsTo(log, CHEST_PATH);
     expect(put.text).toContain(`\n${LINE}; Face pull 20 kg × 15\n`);
     expect(put.text).not.toContain('| Face pull |');
@@ -442,11 +458,11 @@ test.describe('gym logger', () => {
   test('a draft day shows the workout read only', async ({ page }) => {
     await mockRepo(page, files());
     await openSchedule(page);
-    await page.locator('#day-next').click();
+    await openDay(page, '2026-12-08');
     await openBlock(page, 'Gym – Chest and triceps');
     await expect(sheet(page).locator('.exercise')).toHaveCount(6);
     await expect(sheet(page).locator('.sheet-body input')).toHaveCount(0);
-    await expect(sheet(page).locator('#move-form')).toBeHidden();
+    await expect(page.locator('#block-do')).toBeHidden();
     await expect(setRow(page, 'Incline DB press', 1).locator('.prev')).toHaveText('27.5 × 10');
     await expect(sheet(page).getByRole('button', { name: 'Finish workout' })).toHaveCount(0);
     await expect(sheet(page).getByRole('button', { name: /^Options for / })).toHaveCount(0);
@@ -462,7 +478,7 @@ test.describe('cardio', () => {
   test('a bike block shows the bike target', async ({ page }) => {
     await mockRepo(page, files());
     await openSchedule(page);
-    await openBlock(page, 'Stationary bike (40 min)');
+    await openBlock(page, 'Stationary bike');
     await expect(sheet(page).getByRole('radio', { name: 'Bike' })).toBeChecked();
     await expect(sheet(page).locator('.target-text')).toContainText('stationary bike at the gym');
     await expect(sheet(page).locator('.target-pace')).toBeHidden();
@@ -487,7 +503,7 @@ test.describe('cardio', () => {
   test('recent sessions: Strava first, the vault where Strava has none', async ({ page }) => {
     await mockRepo(page, files(STRAVA_DAY, LOGGED));
     await openSchedule(page);
-    await openBlock(page, 'Stationary bike (40 min)');
+    await openBlock(page, 'Stationary bike');
     const items = sheet(page).locator('.recent li');
     await expect(items).toHaveCount(2);
     await expect(items.nth(0)).toHaveAttribute('data-source', 'strava');
@@ -500,33 +516,33 @@ test.describe('cardio', () => {
   test('save writes the session to the cardio note and ticks the block', async ({ page }) => {
     const log = await mockRepo(page, files());
     await openSchedule(page);
-    await openBlock(page, 'Stationary bike (40 min)');
+    await openBlock(page, 'Stationary bike');
     const save = sheet(page).getByRole('button', { name: 'Save session' });
     await expect(save).toBeDisabled();
     await sheet(page).getByLabel('Distance, km').fill('5,2');
-    await sheet(page).getByLabel('Time').fill('30');
+    await sheet(page).getByLabel('Time', { exact: true }).fill('30');
     await sheet(page).getByRole('button', { name: 'Effort 7 of 10' }).click();
     await expect(sheet(page).locator('#cardio-pace')).toHaveText('10.4 km/h');
     await save.click();
-    await expect(page.locator('#schedule-status')).toHaveText('✓ logged in running-cardio');
+    await expect(status(page)).toHaveText('✓ logged in running-cardio');
     const puts = putsTo(log, CARDIO_PATH);
     expect(puts).toHaveLength(1);
     expect(puts[0].text.endsWith('## Log\n- 2026-12-07: Bike 5.2 km · 30:00 · 10.4 km/h · effort 7\n')).toBe(true);
     expect(puts[0].body.message).toBe('ingesture: cardio 2026-12-07');
-    await expect(page.getByRole('checkbox', { name: /Stationary bike/ })).toBeChecked();
+    await expect(row(page, 'e4')).toHaveAttribute('data-state', 'done');
   });
 
   test('reopening shows the saved session', async ({ page }) => {
     await mockRepo(page, files());
     await openSchedule(page);
-    await openBlock(page, 'Stationary bike (40 min)');
+    await openBlock(page, 'Stationary bike');
     await sheet(page).getByLabel('Distance, km').fill('18');
-    await sheet(page).getByLabel('Time').fill('40:00');
+    await sheet(page).getByLabel('Time', { exact: true }).fill('40:00');
     await sheet(page).getByRole('button', { name: 'Save session' }).click();
-    await expect(page.locator('#schedule-status')).toHaveText('✓ logged in running-cardio');
-    await openBlock(page, 'Stationary bike (40 min)');
+    await expect(status(page)).toHaveText('✓ logged in running-cardio');
+    await openBlock(page, 'Stationary bike');
     await expect(sheet(page).getByLabel('Distance, km')).toHaveValue('18');
-    await expect(sheet(page).getByLabel('Time')).toHaveValue('40:00');
+    await expect(sheet(page).getByLabel('Time', { exact: true })).toHaveValue('40:00');
     await expect(sheet(page).locator('.recent li').first()).toContainText('Bike 18 km · 40:00 · 27.0 km/h');
   });
 
@@ -534,10 +550,10 @@ test.describe('cardio', () => {
     const plan = PLAN.replace('- 18:30–19:00 Dinner %%routine:meal-prep%%', '- 18:30–19:00 Tempo run 30 min %%routine:running-cardio%%');
     await mockRepo(page, { ...files(), [PLAN_PATH]: { text: plan, sha: 'sha-p' } });
     await openSchedule(page);
-    await page.locator('#day-next').click();
+    await openDay(page, '2026-12-08');
     await openBlock(page, 'Tempo run 30 min');
     await expect(sheet(page).locator('.target-pace')).toHaveText('5:40 /km');
     await expect(sheet(page).locator('.sheet-body input')).toHaveCount(0);
-    await expect(sheet(page).locator('#move-form')).toBeHidden();
+    await expect(page.locator('#block-do')).toBeHidden();
   });
 });

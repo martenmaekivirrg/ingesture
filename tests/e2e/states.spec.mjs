@@ -1,5 +1,6 @@
 // Moved, not placed and skipped are three different things: only his own skips are crossed out.
 import { test, expect } from '@playwright/test';
+import { row, openBlock, moveTo, openWeek, openDay, openGoals, openChat, status, panel } from './ui.mjs';
 
 const SETTINGS = { owner: 'martenmaekivirrg', repo: 'm6nsa-vault', branch: 'main', token: 'test-token' };
 const CONTENTS = '/repos/martenmaekivirrg/m6nsa-vault/contents/';
@@ -41,20 +42,12 @@ async function mockRepo(page, files) {
 }
 
 const requestsIn = (puts) => puts.filter((p) => p.path.startsWith('schedule/inbox/'));
-const row = (page, id) => page.locator(`li[data-id="${id}"]`);
 const more = (page) => page.locator('#day-more > summary');
-const inDay = (page) => page.locator('#schedule-items li').evaluateAll((list) => list.map((li) => li.dataset.id));
+const inDay = (page) => page.locator('#schedule-items li[data-id]').evaluateAll((list) => list.map((li) => li.dataset.id));
 
 async function open(page) {
   await page.goto('/');
-  await page.getByRole('tab', { name: 'Schedule' }).click();
-  await expect(page.locator('#schedule-items li').first()).toBeVisible();
-}
-
-async function doLater(page, day, time) {
-  await page.selectOption('#move-day', day);
-  if (time !== undefined) await page.fill('#move-start', time);
-  await page.click('#move-send');
+  await expect(page.locator('#schedule-items li[data-id]').first()).toBeAttached();
 }
 
 test.beforeEach(async ({ page, context }) => {
@@ -63,13 +56,21 @@ test.beforeEach(async ({ page, context }) => {
   await page.addInitScript((s) => localStorage.setItem('ingesture.settings', JSON.stringify(s)), SETTINGS);
 });
 
+const TODAY = '2026-11-28';
+const yesterdayToo = () => ({ [DAY]: FILE, [YESTERDAY]: FILE.replace('date: 2026-11-28', 'date: 2026-11-27') });
+
 test('the day shows what is planned, done or skipped by him; the rest is one closed line', async ({ page }) => {
   await mockRepo(page, { [DAY]: FILE });
   await open(page);
   expect(await inDay(page)).toEqual(['e1', 'e2', 'e5', 'e6', 'e8']);
+  await expect(row(page, 'e1')).toHaveAttribute('data-state', 'done');
   await expect(row(page, 'e8')).toHaveAttribute('data-state', 'skipped');
+  await expect(row(page, 'e8').locator('.title')).toHaveCSS('text-decoration-line', 'line-through');
+  await expect(row(page, 'e2')).toContainText('moved from 15:00');
   await expect(more(page)).toHaveText('2 moved · 2 not placed · Notes');
   await expect(page.locator('#day-notes')).toBeHidden();
+  await expect(page.locator('#nav-chat')).toHaveText('1 question for you');
+  await openChat(page);
   await expect(page.locator('#day-questions')).toHaveText('Needs your answerWhen does the party end?');
 });
 
@@ -77,125 +78,85 @@ test('opening the line shows where each activity went and why, the last change a
   await mockRepo(page, { [DAY]: FILE });
   await open(page);
   await more(page).click();
-  await expect(page.locator('#aside-moved')).toContainText('Cooking');
-  await expect(page.locator('#aside-moved')).toContainText('13:00–14:00 CookingFrom 15:00');
-  await expect(row(page, 'e3')).toHaveText('BikeWas 14:00 · to Tue 1.12 · party in the evening');
-  await expect(row(page, 'e3').locator('button, input')).toHaveCount(0); // it is planned on its new day
+  await expect(page.locator('#aside-moved .within')).toHaveText('Cooking13:00, was 15:00');
+  await expect(row(page, 'e3').locator('.what')).toHaveText('Bikemoved to Tue 1.12 · party in the evening');
   await expect(row(page, 'e4')).toContainText('cooking moved here');
-  await expect(row(page, 'e7')).toContainText('Was 20:45 · party in the evening');
+  await expect(row(page, 'e7')).toContainText('party in the evening');
   await expect(row(page, 'e7').locator('.title')).toHaveCSS('text-decoration-line', 'none');
   await expect(page.locator('#day-changes')).toHaveText('Last change 11:40Skipped: Stretching · 21:00 · tiredNew: Party · 18:303 stayed');
   await expect(page.locator('#day-notes')).toHaveText('The evening is the party.');
+  await openBlock(page, 'Bike');
+  await expect(panel(page).locator('button:visible, input:visible, select:visible')).toHaveCount(0); // it is planned on its new day
 });
 
-test('the week view leaves out what is not in the day any more', async ({ page }) => {
+test('the week leaves out what is not in the day any more', async ({ page }) => {
   await mockRepo(page, { [DAY]: FILE });
   await open(page);
-  await page.locator('.view-switch [data-view="week"]').click();
-  const day = page.locator('.week-day[data-day="2026-11-28"]');
-  await expect(day).toContainText('Stretching');
-  await expect(day).not.toContainText('Bike');
-  await expect(day).not.toContainText('Night smoothie');
-  expect(await day.getAttribute('aria-label')).not.toContain('Bike');
+  await openWeek(page);
+  await expect(page.locator(`.week-day[data-day="${TODAY}"] .names`)).toHaveText('Essay writing, Party');
+  await expect(page.locator(`.ray[data-day="${TODAY}"]`)).toHaveAttribute('aria-label', 'Sat 28.11, 4 activities');
 });
 
-test('on a past day the question is closed too', async ({ page }) => {
-  await mockRepo(page, { [DAY]: FILE, [YESTERDAY]: FILE.replace('date: 2026-11-28', 'date: 2026-11-27') });
+test('a question in the notes of a past day is not asked any more', async ({ page }) => {
+  await mockRepo(page, { [DAY]: '---\ndate: 2026-11-28\nrevision: 1\n---\n- [ ] 17:00–18:00 Essay %%id:e5%%\n', [YESTERDAY]: yesterdayToo()[YESTERDAY] });
   await open(page);
-  await page.getByRole('button', { name: 'Previous day' }).click();
-  await expect(page.locator('#day-label')).toHaveText('Fri 27.11');
-  await expect(page.locator('#day-questions')).toBeHidden();
+  await openDay(page, '2026-11-27');
   await more(page).click();
   await expect(page.locator('#day-notes')).toContainText('When does the party end?');
+  await expect(page.locator('#nav-chat')).toHaveText('Write anything…');
 });
 
 test('a day with nothing moved and no notes has no line', async ({ page }) => {
   await mockRepo(page, { [DAY]: '---\ndate: 2026-11-28\nrevision: 1\n---\n- [ ] 17:00–18:00 Essay %%id:e5%%\n' });
   await open(page);
   await expect(page.locator('#day-more')).toBeHidden();
+  await openChat(page);
   await expect(page.locator('#day-questions')).toBeHidden();
 });
 
-test('unticking an ended block asks first and saves nothing', async ({ page }) => {
+test('looking at an ended block changes nothing', async ({ page }) => {
   const puts = await mockRepo(page, { [DAY]: FILE });
   await open(page);
-  await page.getByRole('checkbox', { name: /Breakfast/ }).click();
-  await expect(row(page, 'e1').getByRole('button', { name: 'Do it later' })).toBeVisible();
-  await expect(row(page, 'e1')).toHaveAttribute('data-state', 'open'); // not done, and not skipped
+  await openBlock(page, 'Breakfast');
+  await expect(row(page, 'e1')).toContainText('Counted as done');
+  await row(page, 'e1').locator('.row').click();
+  await expect(panel(page)).toBeHidden();
+  await expect(row(page, 'e1')).toHaveAttribute('data-state', 'done');
   await page.clock.runFor(120000);
   expect(puts).toEqual([]);
-  // Ticking it again takes the question back.
-  await page.getByRole('checkbox', { name: /Breakfast/ }).click();
-  await expect(row(page, 'e1').getByRole('button', { name: 'Do it later' })).toHaveCount(0);
-  await expect(row(page, 'e1')).toHaveAttribute('data-state', 'done');
-  await page.clock.runFor(5000);
-  expect(puts).toEqual([]);
-});
-
-test('several unticked blocks each keep their question, also after the app was closed', async ({ page }) => {
-  await mockRepo(page, { [DAY]: FILE.replace('13:00–14:00 Cooking', '10:00–11:00 Cooking') });
-  await open(page);
-  await page.getByRole('checkbox', { name: /Breakfast/ }).click();
-  await page.getByRole('checkbox', { name: /Cooking/ }).click();
-  await expect(page.locator('.choice')).toHaveCount(2);
-  await page.reload();
-  await open(page);
-  await expect(page.locator('.choice')).toHaveCount(2);
-  await row(page, 'e1').getByRole('button', { name: 'Skip' }).click();
-  await expect(page.locator('.choice')).toHaveCount(1);
-  await expect(row(page, 'e2')).toHaveAttribute('data-state', 'open');
 });
 
 test('the suggested time keeps clear of a fixed event', async ({ page }) => {
   await mockRepo(page, { [DAY]: FILE });
   await page.clock.setSystemTime(new Date('2026-11-28T16:00:00Z')); // 18:00 in Tallinn
   await open(page);
-  await page.getByRole('checkbox', { name: /Breakfast/ }).click();
-  await row(page, 'e1').getByRole('button', { name: 'Do it later' }).click();
-  await expect(page.locator('#move-start')).toHaveValue('23:00'); // the party is 18:30–23:00
+  await openBlock(page, 'Breakfast');
+  await expect(page.locator('#quick-time')).toHaveValue('23:00'); // the party is 18:30–23:00
+  await page.selectOption('#quick-time', 'other');
+  await expect(page.locator('#move-day')).toHaveValue(TODAY);
+  await expect(page.locator('#move-start')).toHaveValue('23:00');
 });
 
-test('from the question, the sheet asks only when', async ({ page }) => {
+test('a move says where the block went, and the block stays in focus', async ({ page }) => {
   await mockRepo(page, { [DAY]: FILE });
   await open(page);
-  await page.getByRole('checkbox', { name: /Breakfast/ }).click();
-  await row(page, 'e1').getByRole('button', { name: 'Do it later' }).click();
-  await expect(page.locator('#move-form')).toBeVisible();
-  await expect(page.locator('#sheet-actions')).toBeHidden();
+  await openBlock(page, 'Essay writing');
+  await moveTo(page, TODAY, '17:15');
+  await expect(status(page)).toHaveText('Essay writing moved to 17:15');
+  await expect(row(page, 'e5').locator('.row')).toHaveAttribute('aria-expanded', 'true');
+  await moveTo(page, '2026-12-01', '');
+  await expect(status(page)).toHaveText('Essay writing moved to Tue 1.12');
+  await expect(panel(page)).toBeHidden();
+  await expect(more(page)).toHaveText('3 moved · 2 not placed · Notes');
 });
 
-test('a move says where the block went, and the focus stays with it', async ({ page }) => {
-  await mockRepo(page, { [DAY]: FILE });
-  await open(page);
-  await page.getByRole('button', { name: 'Open Essay writing' }).click();
-  await doLater(page, '2026-11-28', '17:15');
-  await expect(page.locator('#schedule-status')).toHaveText('✓ Essay writing moved to 17:15');
-  await expect(row(page, 'e5').locator('.open')).toBeFocused();
-  await page.getByRole('button', { name: 'Open Essay writing' }).click();
-  await doLater(page, '2026-12-01', '');
-  await expect(page.locator('#schedule-status')).toHaveText('✓ Essay writing moved to Tue 1.12');
-  await expect(more(page)).toBeFocused();
-});
-
-test('skipping from the not placed list stays in the list', async ({ page }) => {
-  await mockRepo(page, { [DAY]: FILE });
-  await open(page);
-  await more(page).click();
-  await row(page, 'e7').locator('.skip').click();
-  await expect(row(page, 'e7')).toHaveAttribute('data-state', 'skipped');
-  await expect(row(page, 'e7').locator('.reason')).not.toBeFocused();
-  await expect(more(page)).toBeFocused();
-});
-
-test('Do it later today: the block is back at the new time, and one request goes out', async ({ page }) => {
+test('one tap moves a block to a free time today, and one request goes out', async ({ page }) => {
   const puts = await mockRepo(page, { [DAY]: FILE });
   await open(page);
-  await page.getByRole('checkbox', { name: /Breakfast/ }).click();
-  await row(page, 'e1').getByRole('button', { name: 'Do it later' }).click();
-  await expect(page.locator('#move-day')).toHaveValue('2026-11-28');
-  await expect(page.locator('#move-start')).toHaveValue('12:15');
-  await doLater(page, '2026-11-28', '15:00');
-  await expect(page.locator('#block-sheet')).toBeHidden();
+  await openBlock(page, 'Breakfast');
+  await expect(page.locator('#quick-time')).toHaveValue('12:15'); // it is 12:00
+  await page.selectOption('#quick-time', '15:00');
+  await page.click('#quick-move');
   await expect(row(page, 'e1')).toContainText('15:00–15:30');
   await expect(row(page, 'e1')).toHaveAttribute('data-state', 'open');
   expect(await inDay(page)).toEqual(['e2', 'e1', 'e5', 'e6', 'e8']); // in its new place in the day
@@ -207,29 +168,36 @@ test('Do it later today: the block is back at the new time, and one request goes
 test('today needs a time that has not passed', async ({ page }) => {
   await mockRepo(page, { [DAY]: FILE });
   await open(page);
-  await page.getByRole('button', { name: 'Open Breakfast' }).click();
-  await page.locator('#block-sheet').getByRole('button', { name: 'Do it later' }).click();
-  await doLater(page, '2026-11-28', '');
+  await openBlock(page, 'Breakfast');
+  await moveTo(page, TODAY, '');
   await expect(page.locator('#move-error')).toHaveText('Choose a start time for today.');
   await expect(page.locator('#move-start')).toHaveAttribute('aria-invalid', 'true');
   await expect(page.locator('#move-start')).toBeFocused();
-  await doLater(page, '2026-11-28', '11:00');
+  await moveTo(page, TODAY, '11:00');
   await expect(page.locator('#move-error')).toHaveText('That time has passed. Choose a later one.');
-  await expect(page.locator('#block-sheet')).toBeVisible();
+  await expect(page.locator('#move-form')).toBeVisible();
 });
 
-test('Do it later on another day needs no time, and leaves the day at once', async ({ page }) => {
-  const puts = await mockRepo(page, { [DAY]: FILE });
+test('another day needs no time', async ({ page }) => {
+  await mockRepo(page, { [DAY]: FILE });
   await open(page);
-  await page.getByRole('button', { name: 'Open Breakfast' }).click();
-  await page.locator('#block-sheet').getByRole('button', { name: 'Do it later' }).click();
+  await openBlock(page, 'Breakfast');
+  await page.selectOption('#quick-time', 'other');
   await page.selectOption('#move-day', { label: 'Tomorrow' });
   await expect(page.locator('#move-start')).toHaveValue(''); // the suggested time was for today
   await page.click('#move-send');
+  await expect(status(page)).toHaveText('Breakfast moved to tomorrow');
+});
+
+test('Tomorrow takes the block out of the day at once', async ({ page }) => {
+  const puts = await mockRepo(page, { [DAY]: FILE });
+  await open(page);
+  await openBlock(page, 'Breakfast');
+  await page.click('#quick-tomorrow');
   expect(await inDay(page)).toEqual(['e2', 'e5', 'e6', 'e8']);
   await expect(more(page)).toHaveText('3 moved · 2 not placed · Notes');
   await more(page).click();
-  await expect(row(page, 'e1')).toContainText('Was 09:00 · to tomorrow');
+  await expect(row(page, 'e1')).toContainText('moved to tomorrow');
   await page.clock.runFor(61000);
   await expect.poll(() => requestsIn(puts).length).toBe(1);
   expect(requestsIn(puts)[0].text).toContain('moved "Breakfast" (2026-11-28 09:00) to 2026-11-29.');
@@ -239,20 +207,21 @@ test('Do it later on another day needs no time, and leaves the day at once', asy
 test('a block still to come can go to another day with a time', async ({ page }) => {
   const puts = await mockRepo(page, { [DAY]: FILE });
   await open(page);
-  await page.getByRole('button', { name: 'Open Essay writing' }).click();
-  await doLater(page, '2026-12-01', '16:00');
+  await openBlock(page, 'Essay writing');
+  await moveTo(page, '2026-12-01', '16:00');
   await page.clock.runFor(61000);
   await expect.poll(() => requestsIn(puts).length).toBe(1);
   expect(requestsIn(puts)[0].text).toContain('moved "Essay writing" (2026-11-28 17:00) to 2026-12-01 at 16:00.');
 });
 
-test('a tick takes back a move to another day that was not sent', async ({ page }) => {
+test('done after all takes back a move to another day that was not sent', async ({ page }) => {
   const puts = await mockRepo(page, { [DAY]: FILE });
   await open(page);
-  await page.getByRole('button', { name: 'Open Essay writing' }).click();
-  await doLater(page, '2026-11-29');
+  await openBlock(page, 'Essay writing');
+  await moveTo(page, '2026-11-29');
   await more(page).click();
-  await page.getByRole('checkbox', { name: /Essay writing/ }).click();
+  await openBlock(page, 'Essay writing');
+  await page.click('#block-did');
   expect(await inDay(page)).toContain('e5');
   await page.clock.runFor(61000);
   await expect.poll(() => puts.length).toBe(1);
@@ -260,53 +229,40 @@ test('a tick takes back a move to another day that was not sent', async ({ page 
   expect(puts.at(-1).text).toContain('- [x] 17:00–18:00 Essay writing %%id:e5 goal:"Cambridge test"%%');
 });
 
-test('a not placed activity can be ticked, unticked again, skipped or put back', async ({ page }) => {
+test('a not placed activity can be done, taken back, put in the day or skipped', async ({ page }) => {
   const puts = await mockRepo(page, { [DAY]: FILE });
   await open(page);
   await more(page).click();
-  await page.getByRole('checkbox', { name: /Night smoothie/ }).click();
+  await openBlock(page, 'Night smoothie');
+  await page.click('#block-did');
   expect(await inDay(page)).toContain('e7');
-  await page.getByRole('checkbox', { name: /Night smoothie/ }).click();
+  await page.click('#undo');
   expect(await inDay(page)).not.toContain('e7');
   await page.clock.runFor(5000);
   expect(puts).toEqual([]);
-  await page.getByRole('button', { name: 'Open Night smoothie' }).click();
-  await page.locator('#block-sheet').getByRole('button', { name: 'Do it later' }).click();
-  await doLater(page, '2026-11-28', '20:45');
+  await openBlock(page, 'Night smoothie');
+  await moveTo(page, TODAY, '20:45');
   await expect(row(page, 'e7')).toHaveAttribute('data-state', 'open');
-  await row(page, 'e4').locator('.skip').click();
-  await page.fill('li[data-id="e4"] .reason', 'no energy');
+  await openBlock(page, 'App testing');
+  await page.click('#block-skip');
+  await expect(row(page, 'e4')).toHaveAttribute('data-state', 'skipped');
+  await page.fill('#skip-reason', 'no energy');
   await page.clock.runFor(61000);
   await expect.poll(() => requestsIn(puts).length).toBe(1);
   // Skipping something that held no time leaves nothing to rebuild, so only the first is asked for.
   expect(requestsIn(puts)[0].text).toContain('changed in the app today: put back "Night smoothie" (20:45).');
-  expect(puts.find((p) => p.path === DAY).text).toContain('- [-] 16:00–16:15 App testing %%id:e4 routine:booker-testing skip:"no energy"%%');
-});
-
-test("the sheet of an ended block: Did it and Skip", async ({ page }) => {
-  const puts = await mockRepo(page, { [DAY]: FILE });
-  await open(page);
-  await page.getByRole('button', { name: 'Open Breakfast' }).click();
-  await page.locator('#block-sheet').getByRole('button', { name: 'Did it' }).click();
-  await expect(page.locator('#block-sheet')).toBeHidden();
-  await page.clock.runFor(2000);
-  await expect.poll(() => puts.length).toBe(1);
-  expect(puts[0].text).toContain('- [x] 09:00–09:30 Breakfast');
-  await page.getByRole('button', { name: 'Open Breakfast' }).click();
-  await page.locator('#block-sheet').getByRole('button', { name: 'Skip' }).click();
-  await expect(row(page, 'e1')).toHaveAttribute('data-state', 'skipped');
-  await expect(row(page, 'e1').locator('.reason')).toBeFocused();
+  expect(puts.findLast((p) => p.path === DAY).text).toContain('- [-] 16:00–16:15 App testing %%id:e4 routine:booker-testing skip:"no energy"%%');
 });
 
 test("yesterday's block can be done today", async ({ page }) => {
-  const puts = await mockRepo(page, { [DAY]: FILE, [YESTERDAY]: FILE.replace('date: 2026-11-28', 'date: 2026-11-27') });
+  const puts = await mockRepo(page, yesterdayToo());
   await open(page);
-  await page.getByRole('button', { name: 'Previous day' }).click();
-  await page.getByRole('checkbox', { name: /Essay writing/ }).click();
-  await row(page, 'e5').getByRole('button', { name: 'Do it later' }).click();
-  await expect(page.locator('#move-day')).toHaveValue('2026-11-28');
-  await doLater(page, '2026-11-28', '15:30');
-  await expect(row(page, 'e5')).toContainText('to today 15:30');
+  await openDay(page, '2026-11-27');
+  await openBlock(page, 'Essay writing');
+  await page.selectOption('#quick-time', '15:30');
+  await page.getByRole('button', { name: 'Move to today' }).click();
+  await more(page).click();
+  await expect(row(page, 'e5')).toContainText('moved to today 15:30');
   await page.clock.runFor(61000);
   await expect.poll(() => requestsIn(puts).length).toBe(1);
   expect(requestsIn(puts)[0].text).toContain('moved "Essay writing" (2026-11-27 17:00) to 2026-11-28 at 15:30.');
@@ -316,11 +272,13 @@ test('a move to another day made just before midnight is still sent after it', a
   const puts = await mockRepo(page, { [DAY]: FILE });
   await page.clock.setSystemTime(new Date('2026-11-28T21:59:30Z')); // 23:59:30 in Tallinn
   await open(page);
-  await row(page, 'e5').locator('.skip').click(); // this one has nothing left to rebuild tomorrow
-  await page.getByRole('button', { name: 'Open Breakfast' }).click();
-  await page.locator('#block-sheet').getByRole('button', { name: 'Do it later' }).click();
-  await expect(page.locator('#move-day')).toHaveValue('2026-11-29'); // nothing fits today any more
-  await doLater(page, '2026-11-30');
+  await openBlock(page, 'Essay writing');
+  await page.click('#block-skip'); // this one has nothing left to rebuild tomorrow
+  await openBlock(page, 'Breakfast');
+  await expect(page.locator('#quick-time')).toBeHidden(); // nothing fits today any more
+  await page.click('#quick-move');
+  await expect(page.locator('#move-day')).toHaveValue('2026-11-29');
+  await moveTo(page, '2026-11-30');
   await page.clock.runFor(61000);
   await expect.poll(() => requestsIn(puts).length).toBe(1);
   expect(requestsIn(puts)[0].text).toContain('changed in the app today: moved "Breakfast" (2026-11-28 09:00) to 2026-11-30.');
@@ -330,28 +288,25 @@ test('once the routine has planned the move, its own mark is shown', async ({ pa
   const files = { [DAY]: FILE };
   await mockRepo(page, files);
   await open(page);
-  await page.getByRole('button', { name: 'Open Breakfast' }).click();
-  await page.locator('#block-sheet').getByRole('button', { name: 'Do it later' }).click();
-  await doLater(page, '2026-11-29');
+  await openBlock(page, 'Breakfast');
+  await moveTo(page, '2026-11-29');
   files[DAY] = FILE.replace('revision: 4', 'revision: 5')
     .replace('- [ ] 09:00–09:30 Breakfast %%id:e1 routine:meal-prep%%', '- [>] 09:00–09:30 Breakfast %%id:e1 routine:meal-prep to:2026-11-29 why:"you moved it"%%');
-  await page.getByRole('button', { name: 'Next day' }).click();
-  await page.getByRole('button', { name: 'Previous day' }).click();
+  await openWeek(page);
+  await page.click('#nav-out');
   await more(page).click();
-  await expect(row(page, 'e1')).toContainText('to tomorrow · you moved it');
+  await expect(row(page, 'e1')).toContainText('moved to tomorrow · you moved it');
 });
 
 test('blocks with the same id on two days are both sent', async ({ page }) => {
-  const puts = await mockRepo(page, { [DAY]: FILE, [YESTERDAY]: FILE.replace('date: 2026-11-28', 'date: 2026-11-27') });
+  const puts = await mockRepo(page, yesterdayToo());
   await open(page);
-  await page.getByRole('button', { name: 'Previous day' }).click();
-  await page.getByRole('checkbox', { name: /Breakfast/ }).click();
-  await row(page, 'e1').getByRole('button', { name: 'Do it later' }).click();
-  await doLater(page, '2026-11-29', '10:00');
-  await page.getByRole('button', { name: 'Next day' }).click();
-  await page.getByRole('checkbox', { name: /Breakfast/ }).click();
-  await row(page, 'e1').getByRole('button', { name: 'Do it later' }).click();
-  await doLater(page, '2026-11-28', '15:00');
+  await openDay(page, '2026-11-27');
+  await openBlock(page, 'Breakfast');
+  await moveTo(page, '2026-11-29', '10:00');
+  await openDay(page, TODAY);
+  await openBlock(page, 'Breakfast');
+  await moveTo(page, TODAY, '15:00');
   await page.clock.runFor(61000);
   await expect.poll(() => requestsIn(puts).length).toBe(1);
   expect(requestsIn(puts)[0].text).toContain('moved "Breakfast" (2026-11-27 09:00) to 2026-11-29 at 10:00; moved "Breakfast" from 09:00 to 15:00.');
@@ -360,40 +315,173 @@ test('blocks with the same id on two days are both sent', async ({ page }) => {
 test('done after all, when the move was already sent: the routine hears of it', async ({ page }) => {
   const puts = await mockRepo(page, { [DAY]: FILE });
   await open(page);
-  await page.getByRole('button', { name: 'Open Essay writing' }).click();
-  await doLater(page, '2026-11-29');
+  await openBlock(page, 'Essay writing');
+  await moveTo(page, '2026-11-29');
   await page.clock.runFor(61000);
   await expect.poll(() => requestsIn(puts).length).toBe(1);
   await more(page).click();
-  await page.getByRole('checkbox', { name: /Essay writing/ }).click();
+  await openBlock(page, 'Essay writing');
+  await page.click('#block-did');
   await page.clock.runFor(61000);
   await expect.poll(() => requestsIn(puts).length).toBe(2);
   expect(requestsIn(puts)[1].text).toContain('changed in the app today: kept "Essay writing" (2026-11-28 17:00) on its day, not on 2026-11-29.');
 });
 
-test('the week view shows a block moved to later today as still to come', async ({ page }) => {
-  await mockRepo(page, { [DAY]: FILE });
-  await open(page);
-  await page.getByRole('checkbox', { name: /Breakfast/ }).click();
-  await row(page, 'e1').getByRole('button', { name: 'Do it later' }).click();
-  await doLater(page, '2026-11-28', '15:00');
-  await page.locator('.view-switch [data-view="week"]').click();
-  await expect(page.locator('.week-day[data-day="2026-11-28"] .week-item', { hasText: 'Breakfast' })).toHaveAttribute('data-state', 'open');
-});
-
 test('a move to another day that was already sent can be taken back', async ({ page }) => {
   const puts = await mockRepo(page, { [DAY]: FILE });
   await open(page);
-  await page.getByRole('button', { name: 'Open Essay writing' }).click();
-  await doLater(page, '2026-11-29');
+  await openBlock(page, 'Essay writing');
+  await moveTo(page, '2026-11-29');
   await page.clock.runFor(61000);
   await expect.poll(() => requestsIn(puts).length).toBe(1);
   await more(page).click();
-  await page.getByRole('button', { name: 'Open Essay writing' }).click();
-  await page.locator('#block-sheet').getByRole('button', { name: 'Do it later' }).click();
-  await doLater(page, '2026-11-28', '17:00');
+  await openBlock(page, 'Essay writing');
+  await moveTo(page, TODAY, '17:00');
   await expect(row(page, 'e5')).toHaveAttribute('data-state', 'open');
   await page.clock.runFor(61000);
   await expect.poll(() => requestsIn(puts).length).toBe(2);
   expect(requestsIn(puts)[1].text).toContain('changed in the app today: put back "Essay writing" (17:00).');
+});
+
+// Only the planner may write its own mark, so the app must not write over it before Undo has gone.
+test('Undo of a skip keeps the reason why the planner did not place it', async ({ page }) => {
+  const files = { [DAY]: FILE };
+  const puts = await mockRepo(page, files);
+  await open(page);
+  await more(page).click();
+  await openBlock(page, 'Night smoothie');
+  await page.click('#block-skip');
+  await page.fill('#skip-reason', 'not hungry');
+  await page.clock.runFor(20000);
+  await page.click('#undo');
+  await page.clock.runFor(120000);
+  expect(puts).toEqual([]);
+  await expect(row(page, 'e7')).toContainText('Party in the evening');
+});
+
+test('after Skip the whole block is still on the screen, above the line with Undo', async ({ page }) => {
+  await mockRepo(page, { [DAY]: FILE });
+  await page.setViewportSize({ width: 360, height: 640 });
+  await open(page);
+  await openBlock(page, 'Essay writing');
+  await page.click('#block-skip');
+  await expect(page.locator('#undo')).toBeVisible();
+  await expect(page.locator('#skip-reason')).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('#block-back')).toBeInViewport({ ratio: 1 });
+});
+
+test('a second skip saves the first, and its own Undo still works', async ({ page }) => {
+  const files = { [DAY]: FILE };
+  await mockRepo(page, files);
+  await open(page);
+  await more(page).click();
+  await openBlock(page, 'App testing');
+  await page.click('#block-skip');
+  await openBlock(page, 'Night smoothie');
+  await page.click('#block-skip');
+  await page.clock.runFor(5000);
+  await expect.poll(() => files[DAY]).toContain('- [-] 16:00–16:15 App testing %%id:e4 routine:booker-testing%%');
+  await page.click('#undo');
+  await page.clock.runFor(120000);
+  expect(files[DAY]).toContain('- [>] 20:45–20:55 Night smoothie %%id:e7 routine:meal-prep why:"party in the evening"%%');
+});
+
+for (const [when, wait] of [
+  ['once Undo has gone', (page) => page.clock.runFor(63000)],
+  ['when the app is put away', (page) => page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  })],
+  ['when the app is opened again', async (page) => { await open(page); }],
+]) {
+  test(`a skip of a not placed activity is saved ${when}`, async ({ page }) => {
+    const files = { [DAY]: FILE };
+    await mockRepo(page, files);
+    await open(page);
+    await more(page).click();
+    await openBlock(page, 'Night smoothie');
+    await page.click('#block-skip');
+    await wait(page);
+    await expect.poll(() => files[DAY]).toContain('- [-] 20:45–20:55 Night smoothie %%id:e7 routine:meal-prep%%');
+  });
+}
+
+test('a not placed activity can go back to its own time when that is free', async ({ page }) => {
+  await mockRepo(page, { [DAY]: FILE.replace('- [ ] 18:30–23:00 Party %%id:e6 fixed:yes%%\n', '') });
+  await open(page);
+  await more(page).click();
+  await openBlock(page, 'Night smoothie');
+  await expect(page.locator('#quick-time option[value="20:45"]')).toHaveCount(1);
+});
+
+// ---------- the app stays open for days ----------
+
+const TOMORROW = 'schedule/2026/11-Nov/2026-11-29.md';
+const NEXT_FILE = '---\ndate: 2026-11-29\nrevision: 1\n---\n- [ ] 10:00–11:00 Sunday run %%id:e1 routine:walk%%\n- [ ] 12:00–12:30 Lunch %%id:e2%%\n\n## Goals\n- [ ] Essay draft · due 2026-11-30 %%id:g1 goal:"Cambridge test"%%\n';
+
+test('a block left open overnight closes, and the new day is shown', async ({ page }) => {
+  await mockRepo(page, { [DAY]: FILE, [TOMORROW]: NEXT_FILE });
+  await open(page);
+  await openBlock(page, 'Essay writing');
+  await page.clock.fastForward('13:00:00');
+  await expect(row(page, 'e1')).toContainText('Sunday run');
+  await expect(panel(page)).toBeHidden();
+});
+
+test('after midnight a goal step is ticked in the new day', async ({ page }) => {
+  const files = { [DAY]: FILE, [TOMORROW]: NEXT_FILE };
+  const puts = await mockRepo(page, files);
+  await open(page);
+  await openGoals(page);
+  await page.clock.fastForward('13:00:00');
+  await page.getByLabel('Essay draft').check();
+  await page.clock.runFor(3000);
+  await expect.poll(() => puts.map((p) => p.path)).toEqual([TOMORROW]);
+  expect(files[TOMORROW]).toContain('- [x] Essay draft');
+});
+
+test('midnight does not take away what he is typing', async ({ page }) => {
+  await mockRepo(page, { [DAY]: FILE, [TOMORROW]: NEXT_FILE });
+  await open(page);
+  await openBlock(page, 'Essay writing');
+  await page.click('#block-skip');
+  await page.locator('#skip-reason').click();
+  await page.keyboard.type('too');
+  await page.clock.fastForward('13:00:00');
+  await page.keyboard.type(' tired');
+  await expect(page.locator('#skip-reason')).toHaveValue('too tired');
+});
+
+test('a session he is still logging stays open over midnight, and the new day follows it', async ({ page }) => {
+  const legs = '---\ntype: routine-day\nroutine: gym\n---\n\n## Exercises\n| Exercise | Sets × reps | Last weight | Last reps | Last done |\n|---|---|---|---|---|\n| Squat | 1 × 8 | 60 kg | 8 | 2026-11-20 |\n\n## Changes\n\n## Log\n';
+  const files = { [DAY]: FILE.replace('Essay writing %%id:e5 goal:"Cambridge test"%%', 'Gym – Legs %%id:e5 routine:gym split:Legs%%'), [TOMORROW]: NEXT_FILE, 'routines/gym/Legs.md': legs };
+  await mockRepo(page, files);
+  await open(page);
+  await openBlock(page, 'Gym – Legs');
+  await page.getByRole('button', { name: 'Set 1 done' }).click();
+  await page.clock.fastForward('13:00:00');
+  await expect(page.locator('#block-when')).toContainText('Sat 28.11');
+  await page.getByRole('button', { name: 'Finish workout' }).click();
+  await expect(row(page, 'e1')).toContainText('Sunday run');
+  await expect.poll(() => files['routines/gym/Legs.md']).toContain('- 2026-11-28');
+  await page.clock.runFor(3000);
+  await expect.poll(() => files[DAY]).toContain('- [x] 17:00–18:00 Gym – Legs');
+});
+
+test('coming back to the app shows what the planner has changed meanwhile', async ({ page }) => {
+  const files = { [DAY]: FILE };
+  await mockRepo(page, files);
+  await open(page);
+  files[DAY] = FILE.replace('17:00–18:00 Essay writing', '17:30–18:30 Essay writing');
+  await page.clock.fastForward('10:00');
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(row(page, 'e5').locator('.time')).toHaveText('17:30');
+});
+
+test('the block in focus also shows what its name says in brackets', async ({ page }) => {
+  await mockRepo(page, { [DAY]: FILE.replace('Essay writing', 'Essay writing (room 204)') });
+  await open(page);
+  await expect(row(page, 'e5')).not.toContainText('room 204');
+  await openBlock(page, 'Essay writing');
+  await expect(row(page, 'e5')).toContainText('room 204');
 });

@@ -1,6 +1,6 @@
-// The Ask tab: a question about the vault goes out as a capture with `source: ask`; the filing
-// routine writes the answer to ask/YYYY/MM/<stem>.md and this tab picks it up. The phone keeps
-// its last 10 questions (and their answers, for reading offline) in localStorage.
+// Questions for his notes: one goes out as a capture with `source: ask`; the filing routine writes
+// the answer to ask/YYYY/MM/<stem>.md and the chat picks it up. The phone keeps the last 10
+// questions (and their answers, for reading offline) in localStorage. Also the weekly check-up.
 
 import { getFile, listDir } from './lib/github.mjs';
 import { answerPath, parseAnswer, askState, renderAnswer, rememberQuestion, askCheckMs, answerFolders, unknownAnswers, mergeElsewhere } from './lib/ask.mjs';
@@ -11,12 +11,8 @@ const ASK_KEY = 'ingesture.ask';
 
 export const ASK_COPY = {
   sent: '✓ asked — the answer comes in a few minutes',
-  waiting: 'waiting',
-  unsent: 'not sent yet',
-  late: 'no answer yet',
-  empty: 'Answers come from your notes only, a few minutes after you ask. Try: “What did Maltz say about self-image?”',
-  sources: 'From your notes:',
-  noSources: 'none',
+  sources: 'From your notes: ',
+  noSources: 'Nothing in your notes about this.',
   kinds: { broken: 'Broken link', review: 'Review', orphan: 'Orphan' },
   keep: 'Keep',
   fix: 'Fix',
@@ -41,9 +37,6 @@ function writeList(list) {
   try { localStorage.setItem(ASK_KEY, JSON.stringify(list)); } catch { /* private mode: this session only */ }
 }
 
-// `2026-12-07T18:05:40+02:00` is already Tallinn wall time: its clock part is what he saw.
-const clock = (iso) => String(iso ?? '').slice(11, 16);
-
 function h(tag, props = {}, ...children) {
   const node = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) {
@@ -56,63 +49,51 @@ function h(tag, props = {}, ...children) {
   return node;
 }
 
-/** One block of the answer as elements; every piece of text goes in through textContent. */
+// One block of the answer as elements; every piece of text goes in through textContent.
 function blockNode(block) {
   const runs = block.runs.map((r) => {
     if (r.bold) return h('strong', { text: r.text });
-    if (r.link) return h('span', { class: 'answer-link', text: r.text });
+    if (r.link) return h('i', { text: r.text });
     return document.createTextNode(r.text);
   });
   return h(block.type === 'li' ? 'li' : 'p', {}, ...runs);
 }
 
+/** The answer and the notes it comes from. */
+export function answerNode(answer) {
+  const out = document.createDocumentFragment();
+  let ul = null;
+  for (const b of renderAnswer(answer.body)) {
+    if (b.type === 'li') {
+      if (!ul) { ul = h('ul'); out.append(ul); }
+      ul.append(blockNode(b));
+    } else {
+      ul = null;
+      out.append(blockNode(b));
+    }
+  }
+  out.append(h('p', { class: 'src', text: answer.sources.length ? ASK_COPY.sources + answer.sources.join(', ') : ASK_COPY.noSources }));
+  return out;
+}
+
 /**
- * @param {{ root: HTMLElement, sheet: HTMLDialogElement, getSettings(): object, fetchFn: Function,
- *   setStatus(text: string, kind?: string): void,
+ * @param {{ root: HTMLElement, getSettings(): object, fetchFn: Function,
+ *   setStatus(text: string, kind?: string): void, onChange(): void,
  *   enqueueQuestion(text: string): Promise<{ id: string, stem: string }>, sendQueued(): Promise<void>,
- *   enqueueRequest(text: string): Promise<void> }} deps
+ *   enqueueRequest(text: string): Promise<void> }} deps  onChange: a question or an answer is new
  */
-export function createAskTab({ root, sheet, getSettings, fetchFn, setStatus, enqueueQuestion, sendQueued, enqueueRequest }) {
+export function createAskTab({ root, getSettings, fetchFn, setStatus, enqueueQuestion, sendQueued, enqueueRequest, onChange }) {
   const q = (sel) => root.querySelector(sel);
   const el = {
-    text: q('#ask-text'), send: q('#ask-send'),
-    box: q('#questions'), list: q('#question-list'), empty: q('#ask-empty'),
     review: q('#review'), reviewHeading: q('#review-heading'), reviewList: q('#review-list'), reviewSend: q('#review-send'),
-  };
-  el.empty.textContent = ASK_COPY.empty;
-  const sh = {
-    title: sheet.querySelector('#answer-sheet-title'), time: sheet.querySelector('.sheet-time'),
-    body: sheet.querySelector('.sheet-body'), close: sheet.querySelector('.sheet-close'),
   };
   let timer = null;
   let checking = false;
-  // Set by show(): the folder scan for questions sent from elsewhere runs once per tab show,
+  // Set by load(): the folder scan for questions sent from elsewhere runs once per opening of the app,
   // never on the 5 s fast loop (it costs a listing per folder).
   let scanElsewhere = false;
 
   // ---------- the list ----------
-
-  function draw() {
-    const list = readList();
-    const now = Date.now();
-    el.list.replaceChildren(...list.map((entry) => {
-      const state = askState(entry, now);
-      const when = state === 'answered' ? `answered · ${clock(entry.answer.answered)}`
-        : state === 'late' ? ASK_COPY.late : ASK_COPY.waiting;
-      const li = h('li', { 'data-state': state });
-      const text = h('span', { class: 'req-text', text: entry.text });
-      const whenNode = h('span', { class: 'req-when', text: when });
-      if (state === 'answered') {
-        li.append(h('button', { class: 'question-open', type: 'button', onclick: () => openAnswer(entry) }, text, whenNode));
-      } else {
-        li.append(text, whenNode);
-        if (state === 'unsent') li.append(h('span', { class: 'req-changed', text: ASK_COPY.unsent }));
-      }
-      return li;
-    }));
-    el.box.hidden = !list.length;
-    el.empty.hidden = !!list.length;
-  }
 
   function update(id, change) {
     const list = readList();
@@ -145,7 +126,7 @@ export function createAskTab({ root, sheet, getSettings, fetchFn, setStatus, enq
       }
     } finally {
       checking = false;
-      draw();
+      onChange();
       const waiting = waitingEntries();
       if (waiting.length) timer = setTimeout(() => { if (visible()) check(); }, askCheckMs(waiting, Date.now()));
     }
@@ -175,49 +156,8 @@ export function createAskTab({ root, sheet, getSettings, fetchFn, setStatus, enq
     if (found.length) writeList(mergeElsewhere(readList(), found));
   }
 
-  const visible = () => document.visibilityState === 'visible' && !root.hidden;
+  const visible = () => document.visibilityState === 'visible';
   document.addEventListener('visibilitychange', () => { if (visible()) check(); });
-
-  // ---------- the answer sheet ----------
-
-  // Back on the phone closes the sheet (as the block sheet does): opening adds a history entry.
-  let steppingBack = false;
-  window.addEventListener('popstate', () => {
-    if (steppingBack) { steppingBack = false; return; }
-    if (sheet.open) sheet.close();
-  });
-  sheet.addEventListener('close', () => {
-    if (history.state?.answer) { steppingBack = true; history.back(); }
-  });
-  sh.close.addEventListener('click', () => sheet.close());
-  sheet.addEventListener('click', (e) => { if (e.target === sheet) sheet.close(); });
-
-  function openAnswer(entry) {
-    const a = entry.answer;
-    sh.title.textContent = a.question || entry.text;
-    sh.time.textContent = `answered · ${clock(a.answered)}`;
-    const blocks = [];
-    let ul = null;
-    for (const b of renderAnswer(a.body)) {
-      if (b.type === 'li') {
-        if (!ul) { ul = h('ul', { class: 'answer-list' }); blocks.push(ul); }
-        ul.append(blockNode(b));
-      } else {
-        ul = null;
-        blocks.push(blockNode(b));
-      }
-    }
-    const sources = h('div', { class: 'answer-sources' },
-      h('p', { class: 'answer-sources-heading', text: ASK_COPY.sources }),
-      a.sources.length ? h('ul', {}, ...a.sources.map((name) => h('li', { text: name })))
-        : h('p', { text: ASK_COPY.noSources }));
-    sh.body.replaceChildren(h('div', { class: 'answer-text' }, ...blocks), sources);
-    sh.body.scrollTop = 0;
-    if (!sheet.open) {
-      sheet.showModal();
-      history.pushState({ answer: true }, '');
-    }
-  }
 
   // ---------- the Review list ----------
   // The newest review file's open items. Keep and Fix are collected on the phone and sent as one
@@ -316,33 +256,19 @@ export function createAskTab({ root, sheet, getSettings, fetchFn, setStatus, enq
 
   // ---------- asking ----------
 
-  const updateSend = () => { el.send.disabled = !el.text.value.trim(); };
-
-  async function send() {
-    const text = el.text.value.trim();
-    if (!text) return;
-    el.text.value = '';
-    updateSend();
-    let item;
-    try {
-      item = await enqueueQuestion(text);
-    } catch (err) {
-      el.text.value = text;
-      updateSend();
-      setStatus(`Could not save the question: ${err.message}`, 'error');
-      return;
-    }
+  async function ask(text) {
+    const item = await enqueueQuestion(text);
     writeList(rememberQuestion(readList(), { id: item.id, stem: item.stem, text, asked: new Date().toISOString(), sent: false }));
-    draw();
+    onChange();
     await sendQueued(); // reports back through uploaded(), which marks it sent
+    return item;
   }
 
-  el.text.addEventListener('input', updateSend);
-  el.send.addEventListener('click', send);
-
   return {
-    async show() {
-      draw();
+    ask,
+    /** The questions as kept on this phone, with their answers. */
+    list: readList,
+    async load() {
       drawReview();
       scanElsewhere = true;
       await Promise.all([check(), loadReview()]);
@@ -355,7 +281,7 @@ export function createAskTab({ root, sheet, getSettings, fetchFn, setStatus, enq
         update(u.id, { sent: true, stem: u.stem, sentAt: new Date().toISOString() });
         changed = true;
       }
-      if (changed) { draw(); check(); }
+      if (changed) { onChange(); check(); }
     },
   };
 }

@@ -10,6 +10,8 @@ export default defineConfig({
     // page.route cannot see requests once a service worker controls the page,
     // so tests that mock GitHub block it; share tests opt back in.
     serviceWorkers: 'block',
+    // The app moves nothing for someone who asked for less motion, so a test never waits for it.
+    contextOptions: { reducedMotion: 'reduce' },
   },
   webServer: {
     command: 'node tests/e2e/server.mjs 8090',

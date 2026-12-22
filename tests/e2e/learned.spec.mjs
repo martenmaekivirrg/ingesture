@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openChat, openGoals, openWeek, status } from './ui.mjs';
 
 const SETTINGS = { owner: 'martenmaekivirrg', repo: 'm6nsa-vault', branch: 'main', token: 'test-token' };
 const CONTENTS = '/repos/martenmaekivirrg/m6nsa-vault/contents/';
@@ -51,12 +52,12 @@ async function mockRepo(page, store, { offline = false } = {}) {
   return puts;
 }
 
-async function openSchedule(page) {
+// What the planner asks stands in the chat.
+async function openAsks(page) {
   await page.goto('/');
-  await page.getByRole('tab', { name: 'Schedule' }).click();
+  await expect(page.locator('#schedule-items li[data-id]')).toHaveCount(1);
+  await openChat(page);
 }
-
-const view = (page, name) => page.locator(`.view-switch [data-view="${name}"]`);
 
 test.beforeEach(async ({ page, context }) => {
   await context.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
@@ -67,7 +68,7 @@ test.beforeEach(async ({ page, context }) => {
 test.describe('why prompt', () => {
   test('asks about the oldest open question, and the answer goes as a request', async ({ page }) => {
     const puts = await mockRepo(page, files());
-    await openSchedule(page);
+    await openAsks(page);
     await expect(page.locator('#why-heading')).toHaveText('Why did you remove this?');
     await expect(page.locator('#why-text')).toHaveText('removed "Stretching" on Sat 28.11 15:00');
     await expect(page.locator('#why-send')).toBeDisabled();
@@ -82,46 +83,46 @@ test.describe('why prompt', () => {
 
   test('Not now hides the question on this phone, also after a reload', async ({ page }) => {
     const puts = await mockRepo(page, files());
-    await openSchedule(page);
+    await openAsks(page);
     await page.click('#why-later');
     await expect(page.locator('#why-text')).toContainText('Reading');
     await page.click('#why-later');
     await expect(page.locator('#why')).toBeHidden();
-    await page.reload();
-    await openSchedule(page);
-    await expect(page.locator('#schedule-items li')).toHaveCount(1);
+    await openAsks(page);
     await expect(page.locator('#why')).toBeHidden();
     expect(puts).toEqual([]);
   });
 
-  test('is only on today in the day view', async ({ page }) => {
+  test('the footer says that a question waits, on every view', async ({ page }) => {
     await mockRepo(page, files());
-    await openSchedule(page);
+    await page.goto('/');
+    const box = page.locator('#nav-chat');
+    await expect(box).toHaveText('1 question for you');
+    await openWeek(page);
+    await expect(box).toHaveText('1 question for you');
+    await box.click();
     await expect(page.locator('#why')).toBeVisible();
-    await page.locator('#day-next').click();
-    await expect(page.locator('#why')).toBeHidden();
-    await page.locator('#day-prev').click();
-    await expect(page.locator('#why')).toBeVisible();
-    await view(page, 'week').click();
-    await expect(page.locator('#why')).toBeHidden();
-    await view(page, 'goals').click();
-    await expect(page.locator('#why')).toBeHidden();
+    await expect(page.locator('#text')).not.toBeFocused(); // no keyboard over what he came to read
+    await page.click('#why-later');
+    await page.click('#why-later');
+    await page.keyboard.press('Escape');
+    await expect(box).toHaveText('Write anything…');
   });
 
   test('no files means no prompt, no rules and no error', async ({ page }) => {
     await mockRepo(page, { [DAY]: DAY_FILE });
-    await openSchedule(page);
-    await expect(page.locator('#schedule-items li')).toHaveCount(1);
+    await openAsks(page);
     await expect(page.locator('#why')).toBeHidden();
     await expect(page.locator('#suggestion')).toBeHidden();
-    await view(page, 'goals').click();
+    await page.keyboard.press('Escape');
+    await openGoals(page);
     await expect(page.locator('#rules')).toBeHidden();
-    await expect(page.locator('#schedule-status')).toHaveText('');
+    await expect(status(page)).toHaveText('');
   });
 
   test('shows the pattern heading', async ({ page }) => {
     await mockRepo(page, { [DAY]: DAY_FILE, [QUESTIONS_PATH]: `# Questions\n${PATTERN}\n` });
-    await openSchedule(page);
+    await openAsks(page);
     await expect(page.locator('#why-heading')).toHaveText('You keep skipping this. Why?');
     await expect(page.locator('#why-text')).toHaveText('skipped "Reading" 7 of 12 times since 16.11');
   });
@@ -132,7 +133,7 @@ test.describe('suggestion cards', () => {
 
   test('Yes sends the suggestion request', async ({ page }) => {
     const puts = await mockRepo(page, withSuggestions());
-    await openSchedule(page);
+    await openAsks(page);
     await expect(page.locator('#suggestion')).toBeVisible();
     await expect(page.locator('#suggestion-label')).toHaveText('Suggestion');
     await expect(page.locator('#suggestion-text')).toHaveText(MOVE);
@@ -147,7 +148,7 @@ test.describe('suggestion cards', () => {
 
   test('Edit sends the edited text', async ({ page }) => {
     const puts = await mockRepo(page, withSuggestions());
-    await openSchedule(page);
+    await openAsks(page);
     await page.click('#suggestion-edit');
     await expect(page.locator('#suggestion-form')).toBeVisible();
     await expect(page.locator('#suggestion-answer')).toHaveValue(MOVE);
@@ -163,18 +164,14 @@ test.describe('suggestion cards', () => {
       `- [ ] ${MOVE} %% id:s1 asked:2026-11-28 %%`,
       '- [ ] Drop the Sunday run %% id:s2 asked:2026-11-28 %%',
     )), { offline: true });
-    await openSchedule(page);
+    await openAsks(page);
     await page.click('#suggestion-no');
     await expect(page.locator('#suggestion-text')).toHaveText('Drop the Sunday run');
-    await page.reload();
-    await openSchedule(page);
-    await expect(page.locator('#schedule-items li')).toHaveCount(1);
+    await openAsks(page);
     await expect(page.locator('#suggestion-text')).toHaveText('Drop the Sunday run');
     await page.click('#suggestion-yes');
     await expect(page.locator('#suggestion')).toBeHidden();
-    await page.reload();
-    await openSchedule(page);
-    await expect(page.locator('#schedule-items li')).toHaveCount(1);
+    await openAsks(page);
     await expect(page.locator('#why')).toBeVisible();
     await expect(page.locator('#suggestion')).toBeHidden();
     expect(puts).toEqual([]);
@@ -185,31 +182,17 @@ test.describe('suggestion cards', () => {
       '- [ ] %% id:s3 asked:2026-11-28 %%',
       '- [ ] Try <b>bold</b> & more %% id:s4 asked:2026-11-28 %%',
     )));
-    await openSchedule(page);
+    await openAsks(page);
     await expect(page.locator('#suggestion-text')).toHaveText('Try <b>bold</b> & more');
     await expect(page.locator('#suggestion b')).toHaveCount(0);
-  });
-
-  test('shows nothing on another day', async ({ page }) => {
-    await mockRepo(page, withSuggestions());
-    await openSchedule(page);
-    await expect(page.locator('#suggestion')).toBeVisible();
-    await page.locator('#day-next').click();
-    await expect(page.locator('#suggestion')).toBeHidden();
-    await page.locator('#day-prev').click();
-    await expect(page.locator('#suggestion')).toBeVisible();
-    await view(page, 'week').click();
-    await expect(page.locator('#suggestion')).toBeHidden();
-    await view(page, 'goals').click();
-    await expect(page.locator('#suggestion')).toBeHidden();
   });
 });
 
 test.describe('learned rules', () => {
   test('lists the rules that still count, as text', async ({ page }) => {
     await mockRepo(page, files());
-    await openSchedule(page);
-    await view(page, 'goals').click();
+    await page.goto('/');
+    await openGoals(page);
     await expect(page.locator('#rules summary')).toHaveText('How I plan (2)');
     await page.click('#rules summary');
     await expect(page.locator('#rule-list li')).toHaveCount(2);
@@ -221,8 +204,8 @@ test.describe('learned rules', () => {
 
   test('Remove needs two taps and sends one request', async ({ page }) => {
     const puts = await mockRepo(page, files());
-    await openSchedule(page);
-    await view(page, 'goals').click();
+    await page.goto('/');
+    await openGoals(page);
     await page.click('#rules summary');
     const remove = page.locator('#rule-list li[data-id="p1"] button');
     await expect(remove).toHaveText('Remove');

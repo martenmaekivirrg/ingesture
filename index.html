@@ -1,140 +1,89 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-look="xray">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' blob: data:; connect-src 'self' https://api.github.com; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
   <title>Ingesture</title>
   <meta name="description" content="Capture thoughts into Obsidian and plan your day.">
-  <meta name="theme-color" content="#E8EDF0" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#16212A" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#060B10">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <script src="look-first.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,500;7..72,650&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Encode+Sans+Semi+Condensed:wght@400;500;600;700&display=swap">
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
-  <main class="app">
-    <header class="top">
-      <h1 class="visually-hidden">Ingesture</h1>
-      <div class="tabs" role="tablist" aria-label="Mode">
-        <button id="tabbtn-ingest" class="tab" type="button" role="tab" aria-selected="true" aria-controls="tab-ingest" data-tab="ingest">Ingest</button>
-        <button id="tabbtn-schedule" class="tab" type="button" role="tab" aria-selected="false" aria-controls="tab-schedule" data-tab="schedule" tabindex="-1">Schedule</button>
-        <button id="tabbtn-ask" class="tab" type="button" role="tab" aria-selected="false" aria-controls="tab-ask" data-tab="ask" tabindex="-1">Ask</button>
+  <!-- The soft inside of a bone, used by every shape lib/bone.mjs draws. -->
+  <svg class="visually-hidden" width="0" height="0" aria-hidden="true"><defs><linearGradient id="thin"><stop offset="0" stop-color="var(--bone)" stop-opacity=".9"/><stop offset=".12" stop-color="var(--bone)" stop-opacity=".6"/><stop offset=".34" stop-color="var(--bone)" stop-opacity=".34"/><stop offset=".56" stop-color="var(--bone)" stop-opacity=".26"/><stop offset=".84" stop-color="var(--bone)" stop-opacity=".5"/><stop offset="1" stop-color="var(--bone)" stop-opacity=".9"/></linearGradient></defs></svg>
+
+  <main id="app" class="app" data-view="day">
+    <header id="top" class="top">
+      <div class="bar">
+        <p id="lead" class="lead"></p>
+        <p id="today" class="today"></p>
+        <button id="open-look" class="icon-btn" type="button" aria-label="Colours and settings">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path class="full" d="M12 3.5a8.5 8.5 0 0 1 0 17z"/></svg>
+        </button>
       </div>
-      <span id="queued" class="queued" hidden></span>
-      <button id="open-settings" class="icon-btn" type="button" aria-label="Settings">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
-      </button>
+      <div class="main">
+        <p id="huge" class="huge"></p>
+        <div class="says">
+          <h1 id="headline"></h1>
+          <p id="subline"></p>
+        </div>
+        <div id="week-arrows" class="arrows" hidden>
+          <button id="week-prev" class="icon-btn" type="button" aria-label="Previous week"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6 8.5 12l6 6"/></svg></button>
+          <button id="week-next" class="icon-btn" type="button" aria-label="Next week"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 6 6 6-6 6"/></svg></button>
+        </div>
+      </div>
+      <section id="agenda" class="agenda" hidden>
+        <button id="agenda-toggle" type="button" aria-expanded="false" aria-controls="agenda-body"><span></span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+        <div id="agenda-body" hidden>
+          <ul id="agenda-list"></ul>
+          <p id="week-focus" class="week-focus quiet" hidden></p>
+          <button id="open-goals" class="text-btn" type="button">All goals</button>
+        </div>
+      </section>
+      <div id="evening-home"></div>
     </header>
 
-    <section id="tab-ingest" class="pane ingest" role="tabpanel" aria-labelledby="tabbtn-ingest">
-    <div class="greeting">
-      <p id="today" class="today"></p>
-      <h2 class="prompt">What's on your mind?</h2>
-    </div>
-
-    <div class="sheet">
-      <label class="visually-hidden" for="text">Your thought</label>
-      <textarea id="text" class="thought" placeholder="Type or share…" autocomplete="off"></textarea>
-
-      <label class="visually-hidden" for="hint">Where it belongs (optional)</label>
-      <input id="hint" class="hint" type="text" placeholder="Where it belongs (optional)" autocomplete="off">
-    </div>
-
-    <section id="photo-panel" class="photo-panel" hidden aria-label="Photo">
-      <img id="photo-preview" alt="Photo to send">
-      <p id="photo-more" class="photo-more" hidden></p>
-      <fieldset id="photo-use" class="chips">
-        <legend class="visually-hidden">What should Claude do with the photo?</legend>
-        <label><input type="radio" name="photo-use" value="summarize"><span>Summarize</span></label>
-        <label><input type="radio" name="photo-use" value="notes"><span>Notes</span></label>
-        <label><input type="radio" name="photo-use" value="show"><span>Show</span></label>
-      </fieldset>
-      <button id="remove-photo" class="text-btn" type="button">Remove photo</button>
-    </section>
-
-    <section id="file-panel" class="file-panel" hidden aria-label="Files">
-      <ul id="file-list" class="file-list"></ul>
-      <button id="remove-files" class="text-btn" type="button">Remove files</button>
-    </section>
-
-    <p id="status" class="status" role="status" aria-live="polite"></p>
-
-    <div class="dock">
-    <nav class="controls" aria-label="Capture">
-      <div class="attach">
-        <label class="round-btn" for="photo" aria-label="Add photo">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
-        </label>
-        <input id="photo" type="file" accept="image/*" capture="environment" class="visually-hidden">
-        <label class="round-btn" for="file" aria-label="Add file">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 16h6"/></svg>
-        </label>
-        <input id="file" type="file" multiple class="visually-hidden">
-      </div>
-      <button id="send" class="send" type="button" disabled>Send</button>
-    </nav>
-    </div>
-    </section>
-
-    <section id="tab-schedule" class="pane schedule" role="tabpanel" aria-labelledby="tabbtn-schedule" hidden>
-      <nav class="day-nav" aria-label="Day">
-        <button id="day-prev" class="icon-btn" type="button" aria-label="Previous day">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6 8.5 12l6 6"/></svg>
-        </button>
-        <h2 id="day-label" class="day-label" aria-live="polite"></h2>
-        <button id="day-next" class="icon-btn" type="button" aria-label="Next day">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 6 6 6-6 6"/></svg>
-        </button>
-      </nav>
-
-      <div class="view-switch" role="group" aria-label="View">
-        <button type="button" data-view="week" aria-pressed="false">Week</button>
-        <button type="button" data-view="day" aria-pressed="true">Day</button>
-        <button type="button" data-view="goals" aria-pressed="false">Goals</button>
-      </div>
-
-      <div id="day-body" class="day-body">
-        <section id="why" class="why" aria-labelledby="why-heading" hidden>
-          <h3 id="why-heading" class="why-heading"></h3>
-          <p id="why-text" class="why-text"></p>
-          <form id="why-form" class="why-form">
-            <label class="visually-hidden" for="why-answer">Your reason</label>
-            <input id="why-answer" type="text" maxlength="200" autocomplete="off" placeholder="Your reason…">
-            <button id="why-send" class="send" type="submit" disabled>Send</button>
-          </form>
-          <button id="why-later" class="text-btn" type="button">Not now</button>
-        </section>
-        <section id="suggestion" class="why suggestion" aria-labelledby="suggestion-label" hidden>
-          <h3 id="suggestion-label" class="why-heading suggestion-label">Suggestion</h3>
-          <p id="suggestion-text" class="why-text suggestion-text"></p>
-          <form id="suggestion-form" class="why-form" hidden>
-            <label class="visually-hidden" for="suggestion-answer">Your version</label>
-            <textarea id="suggestion-answer" rows="3" maxlength="400" autocomplete="off"></textarea>
-            <button id="suggestion-send" class="send" type="submit" disabled>Send</button>
-          </form>
-          <div class="suggestion-actions">
-            <button id="suggestion-no" class="text-btn" type="button">No</button>
-            <button id="suggestion-edit" class="text-btn" type="button" aria-expanded="false" aria-controls="suggestion-form">Edit</button>
-            <button id="suggestion-yes" class="send" type="button">Yes</button>
+    <section id="place" class="place">
+      <ol id="block-before" class="edge" aria-label="Before this" hidden></ol>
+      <div id="day-view" class="roll">
+        <div id="day-home" class="spine">
+          <div id="day" class="day">
+            <p id="day-draft" class="quiet" hidden>Draft from the week plan. Not planned in full yet.</p>
+            <p id="day-empty" class="quiet" hidden>Nothing planned. The routine plans at 06:30, or write below and it plans now.</p>
+            <ol id="schedule-items" class="items" aria-label="Schedule"></ol>
+            <details id="day-more" class="fold day-more" hidden>
+              <summary></summary>
+              <h2 id="aside-moved-heading">Moved</h2>
+              <ol id="aside-moved" class="items aside" aria-labelledby="aside-moved-heading"></ol>
+              <h2 id="aside-unplaced-heading">Not placed</h2>
+              <ol id="aside-unplaced" class="items aside" aria-labelledby="aside-unplaced-heading"></ol>
+              <div id="day-changes" class="day-changes"></div>
+              <h2 id="day-notes-heading">Notes</h2>
+              <div id="day-notes" class="day-notes"></div>
+            </details>
+            <button id="replan" class="text-btn replan" type="button">Re-plan from my calendar</button>
           </div>
-        </section>
-        <p id="week-focus" class="week-focus" hidden></p>
-        <ul id="week-days" class="week-days" aria-label="Week" hidden></ul>
-        <p id="day-draft" class="day-draft" hidden>Draft from the week plan. Not planned in full yet.</p>
-        <p id="day-empty" class="day-empty" hidden>Nothing planned. The routine plans at 06:30, or type below and it plans now.</p>
-        <ul id="schedule-items" class="items" aria-label="Schedule"></ul>
-        <div id="goals-view" class="goals-view" hidden>
-          <h3 id="goals-heading" class="goals-heading" hidden>Due this week</h3>
-          <ul id="goal-items" class="items" aria-labelledby="goals-heading"></ul>
-          <h3 id="all-goals-heading" class="goals-heading" hidden>All goals</h3>
-          <ul id="all-goals" class="goal-list" aria-labelledby="all-goals-heading"></ul>
-          <p id="goals-none" class="day-empty" hidden>No goals yet.</p>
-          <details id="add-goal" class="add-goal">
+        </div>
+      </div>
+      <div id="week-view" class="roll" hidden>
+        <div id="week-strip" class="hand"></div>
+        <div id="week-days" class="days"></div>
+      </div>
+      <div id="goals-view" class="roll goals-view" hidden>
+        <h2 id="goals-heading" hidden>Due this week</h2>
+        <ul id="goal-items" class="goal-items" aria-labelledby="goals-heading"></ul>
+        <h2 id="all-goals-heading" hidden>All goals</h2>
+        <ul id="all-goals" class="goal-list" aria-labelledby="all-goals-heading"></ul>
+        <p id="goals-none" class="quiet" hidden>No goals yet.</p>
+        <details id="add-goal" class="add-goal">
             <summary>+ Add goal</summary>
             <form id="goal-form" class="goal-form" novalidate>
               <label for="goal-name">Goal</label>
@@ -153,83 +102,169 @@
                 <option value="4.5">4.5</option>
                 <option value="5">5</option>
               </select>
-              <button class="send" type="submit">Add goal</button>
+              <button class="do" type="submit">Add goal</button>
             </form>
           </details>
-          <details id="done-goals" class="done-goals" hidden>
-            <summary></summary>
-            <ul id="done-goal-list" class="goal-list"></ul>
-          </details>
-          <details id="rules" class="done-goals rules" hidden>
-            <summary></summary>
-            <ul id="rule-list" class="rule-list"></ul>
+        <details id="done-goals" class="fold" hidden>
+          <summary></summary>
+          <ul id="done-goal-list" class="goal-list"></ul>
+        </details>
+        <details id="rules" class="fold rules" hidden>
+          <summary></summary>
+          <ul id="rule-list" class="rule-list"></ul>
+        </details>
+      </div>
+      <!-- A block with more to show than fits in the list (block-sheet.mjs). -->
+      <article id="block-page" class="block-page" aria-labelledby="block-title" hidden>
+        <div class="roll">
+          <div class="big">
+            <div id="block-bone"></div>
+            <div><h1 id="block-title" tabindex="-1"></h1><p id="block-when"></p><p id="block-state"></p></div>
+          </div>
+          <div id="block-home"></div>
+        </div>
+      </article>
+      <ol id="block-after" class="edge" aria-label="After this" hidden></ol>
+      <div id="foot-home"></div>
+    </section>
+
+    <div id="strip-home">
+      <div id="strip" class="strip" data-kind="">
+        <p id="status" role="status" aria-live="polite"></p>
+        <button id="undo" class="plain" type="button" hidden>Undo</button>
+      </div>
+    </div>
+
+    <nav id="nav" class="nav" aria-label="Week, chat and the current block">
+      <button id="nav-out" type="button"><span></span></button>
+      <button id="nav-chat" class="box" type="button" aria-haspopup="dialog"><span></span></button>
+      <button id="nav-now" type="button"><span></span></button>
+    </nav>
+
+    <section id="chat" class="sheet" data-size="half" role="dialog" aria-label="Chat" hidden>
+      <div class="grip">
+        <button id="ingest" class="ingest" type="button" role="switch" aria-checked="false"><i></i>Ingest</button>
+        <button class="handle" type="button" data-resize aria-label="Make the chat larger"></button>
+        <button class="shut" type="button" data-close aria-label="Close"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+      </div>
+      <div id="talk-roll" class="roll">
+        <ol id="talk" class="talk" aria-label="Conversation"></ol>
+        <p id="talk-empty" class="talk-empty quiet" hidden>Tell the planner what changes, or ask your notes something. Turn on Ingest to put a thought into your vault.</p>
+        <div id="asks" class="asks">
+          <section id="day-questions" class="ask-card" hidden></section>
+          <section id="why" class="ask-card" aria-labelledby="why-heading" hidden>
+            <h2 id="why-heading"></h2>
+            <p id="why-text"></p>
+            <form id="why-form" class="ask-form">
+              <label class="visually-hidden" for="why-answer">Your reason</label>
+              <input id="why-answer" type="text" maxlength="200" autocomplete="off" placeholder="Your reason…">
+              <button id="why-send" class="do" type="submit" disabled>Send</button>
+            </form>
+            <button id="why-later" class="text-btn" type="button">Not now</button>
+          </section>
+          <section id="suggestion" class="ask-card" aria-labelledby="suggestion-label" hidden>
+            <h2 id="suggestion-label">Suggestion</h2>
+            <p id="suggestion-text"></p>
+            <form id="suggestion-form" class="ask-form" hidden>
+              <label class="visually-hidden" for="suggestion-answer">Your version</label>
+              <textarea id="suggestion-answer" rows="3" maxlength="400" autocomplete="off"></textarea>
+              <button id="suggestion-send" class="do" type="submit" disabled>Send</button>
+            </form>
+            <div class="two">
+              <button id="suggestion-yes" class="do" type="button">Yes</button>
+              <button id="suggestion-edit" class="plain" type="button" aria-expanded="false" aria-controls="suggestion-form">Edit</button>
+              <button id="suggestion-no" class="plain" type="button">No</button>
+            </div>
+          </section>
+          <details id="review" class="ask-card review" hidden>
+            <summary id="review-heading"></summary>
+            <p class="quiet">From this week's vault check-up. Keep a note as it is, or say how to fix it.</p>
+            <ul id="review-list" class="review-list" aria-labelledby="review-heading"></ul>
+            <button id="review-send" class="do review-send" type="button" hidden></button>
           </details>
         </div>
-        <div id="day-questions" class="day-notes day-questions" hidden></div>
-        <details id="day-more" class="done-goals day-more" hidden>
-          <summary></summary>
-          <h3 id="aside-moved-heading" class="goals-heading">Moved</h3>
-          <ul id="aside-moved" class="items aside" aria-labelledby="aside-moved-heading"></ul>
-          <h3 id="aside-unplaced-heading" class="goals-heading">Not placed</h3>
-          <ul id="aside-unplaced" class="items aside" aria-labelledby="aside-unplaced-heading"></ul>
-          <div id="day-changes" class="day-changes"></div>
-          <h3 id="day-notes-heading" class="goals-heading">Notes</h3>
-          <div id="day-notes" class="day-notes"></div>
-        </details>
-        <section id="evening" class="evening" aria-labelledby="evening-heading" hidden>
-          <h3 id="evening-heading" class="evening-heading">How was today?</h3>
-          <div class="energy-row" role="group" aria-label="Energy, 1 low to 5 high">
-            <button type="button" class="energy" data-energy="1" aria-pressed="false" aria-label="Energy 1 of 5">1</button>
-            <button type="button" class="energy" data-energy="2" aria-pressed="false" aria-label="Energy 2 of 5">2</button>
-            <button type="button" class="energy" data-energy="3" aria-pressed="false" aria-label="Energy 3 of 5">3</button>
-            <button type="button" class="energy" data-energy="4" aria-pressed="false" aria-label="Energy 4 of 5">4</button>
-            <button type="button" class="energy" data-energy="5" aria-pressed="false" aria-label="Energy 5 of 5">5</button>
+      </div>
+      <div id="chat-strip"></div>
+      <div class="write">
+        <div id="ingest-row" class="ingest-row" hidden>
+          <label class="round" for="photo" aria-label="Add photo"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></label>
+          <input id="photo" type="file" accept="image/*" capture="environment" class="visually-hidden">
+          <label class="round" for="file" aria-label="Add file"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg></label>
+          <input id="file" type="file" multiple class="visually-hidden">
+          <label class="visually-hidden" for="hint">Where it belongs (optional)</label>
+          <input id="hint" class="hint" type="text" placeholder="Where it belongs (optional)" autocomplete="off">
+        </div>
+        <section id="photo-panel" class="photo-panel" hidden aria-label="Photo">
+          <img id="photo-preview" alt="Photo to send">
+          <div>
+            <p id="photo-more" class="quiet" hidden></p>
+            <fieldset id="photo-use" class="chips">
+              <legend class="visually-hidden">What should Claude do with the photo?</legend>
+              <label><input type="radio" name="photo-use" value="summarize"><span>Summarize</span></label>
+              <label><input type="radio" name="photo-use" value="notes"><span>Notes</span></label>
+              <label><input type="radio" name="photo-use" value="show"><span>Show</span></label>
+            </fieldset>
+            <button id="remove-photo" class="text-btn" type="button">Remove photo</button>
           </div>
-          <input id="evening-note" class="reason evening-note" type="text" maxlength="200" autocomplete="off"
-            placeholder="One sentence about the day…" aria-label="One sentence about the day">
         </section>
+        <section id="file-panel" class="file-panel" hidden aria-label="Files">
+          <ul id="file-list" class="file-list"></ul>
+          <button id="remove-files" class="text-btn" type="button">Remove files</button>
+        </section>
+        <div class="line">
+          <label class="visually-hidden" for="text">Your message</label>
+          <textarea id="text" rows="1" placeholder="Write anything…" autocomplete="off"></textarea>
+          <button id="send" class="do" type="button" disabled>Send</button>
+        </div>
       </div>
-
-      <p id="schedule-status" class="status" role="status" aria-live="polite"></p>
-
-      <div class="request">
-        <label class="visually-hidden" for="schedule-text">Request for the schedule</label>
-        <textarea id="schedule-text" class="request-text" rows="1" placeholder="Plan or change something…" autocomplete="off"></textarea>
-        <button id="schedule-send" class="send" type="button" disabled>Send</button>
-      </div>
-
-      <div id="request-foot" class="request-foot">
-        <button id="requests-toggle" class="requests-toggle" type="button" aria-expanded="false" aria-controls="request-status" hidden></button>
-        <button id="replan" class="replan" type="button" title="Read my calendar again and rebuild the plan">Re-plan</button>
-      </div>
-
-      <section id="request-status" class="request-status" aria-label="Recent requests" hidden>
-        <ul id="request-list" class="request-list"></ul>
-      </section>
     </section>
 
-    <section id="tab-ask" class="pane ask" role="tabpanel" aria-labelledby="tabbtn-ask" hidden>
-      <details id="review" class="review" hidden>
-        <summary id="review-heading" class="review-heading"></summary>
-        <p class="review-help">From this week's vault check-up. Keep a note as it is, or say how to fix it.</p>
-        <ul id="review-list" class="review-list" aria-labelledby="review-heading"></ul>
-        <button id="review-send" class="send review-send" type="button" hidden></button>
-      </details>
-      <div class="greeting">
-        <h2 class="prompt">What do you want to know?</h2>
+    <section id="look" class="sheet" data-size="auto" role="dialog" aria-label="Colours and settings" hidden>
+      <div class="grip">
+        <h2>Colours</h2>
+        <span class="handle"></span>
+        <button class="shut" type="button" data-close aria-label="Close"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
       </div>
-      <div class="request ask-box">
-        <label class="visually-hidden" for="ask-text">Your question</label>
-        <textarea id="ask-text" class="request-text" rows="1" placeholder="Ask your notes…" autocomplete="off"></textarea>
-        <button id="ask-send" class="send" type="button" disabled>Send</button>
-      </div>
-      <p id="ask-status" class="status" role="status" aria-live="polite"></p>
-      <section id="questions" class="request-status questions" aria-labelledby="questions-heading" hidden>
-        <h3 id="questions-heading" class="request-status-heading">Your questions</h3>
-        <ul id="question-list" class="request-list question-list"></ul>
-      </section>
-      <p id="ask-empty" class="day-empty" hidden></p>
+      <div id="looks" class="looks" role="group" aria-label="Colours"></div>
+      <button id="open-settings" class="text-btn to-settings" type="button">Settings</button>
     </section>
+
+    <!-- Waiting for a block to come into focus; block-sheet.mjs moves it into the row or the page. -->
+    <div id="block-park" hidden>
+      <div id="block" class="block">
+        <p id="block-about" class="about"></p>
+        <div id="block-do" class="two">
+          <select id="quick-time" aria-label="New time"></select>
+          <button id="quick-move" class="plain" type="button">Move</button>
+          <button id="quick-tomorrow" class="plain" type="button">Tomorrow</button>
+          <button id="block-back" class="do" type="button">Put it back</button>
+          <button id="block-skip" class="plain" type="button">Skip</button>
+          <button id="block-did" class="plain" type="button">Did it</button>
+        </div>
+        <form id="move-form" class="move-form" novalidate hidden>
+          <label for="move-day">Day</label>
+          <label id="move-start-label" for="move-start">Start</label>
+          <select id="move-day"></select>
+          <input id="move-start" type="time" aria-describedby="move-error">
+          <button id="move-send" class="do" type="submit">Move</button>
+          <p id="move-error" class="error" role="alert"></p>
+        </form>
+        <input id="skip-reason" class="reason" type="text" maxlength="120" autocomplete="off" placeholder="Why? (optional)" hidden>
+        <div class="sheet-body"></div>
+        <footer class="sheet-foot" hidden></footer>
+      </div>
+      <section id="evening" class="evening" aria-labelledby="evening-heading" hidden>
+        <h2 id="evening-heading">How was today?</h2>
+        <div class="energy-row" role="group" aria-label="Energy, 1 low to 5 high">
+          <button type="button" class="energy" data-energy="1" aria-pressed="false" aria-label="Energy 1 of 5">1</button>
+          <button type="button" class="energy" data-energy="2" aria-pressed="false" aria-label="Energy 2 of 5">2</button>
+          <button type="button" class="energy" data-energy="3" aria-pressed="false" aria-label="Energy 3 of 5">3</button>
+          <button type="button" class="energy" data-energy="4" aria-pressed="false" aria-label="Energy 4 of 5">4</button>
+          <button type="button" class="energy" data-energy="5" aria-pressed="false" aria-label="Energy 5 of 5">5</button>
+        </div>
+        <input id="evening-note" type="text" maxlength="200" autocomplete="off" placeholder="One sentence about the day…" aria-label="One sentence about the day">
+      </section>
+    </div>
   </main>
 
   <dialog id="settings" class="settings" aria-labelledby="settings-title">
@@ -242,52 +277,10 @@
       <label>GitHub token <input id="token" type="password" required autocomplete="off" spellcheck="false"></label>
       <p class="help">A fine-grained token with access to this one repository and <em>Contents: Read and write</em>. It stays on this device.</p>
       <div class="dialog-actions">
-        <button id="close-settings" class="text-btn" type="button">Cancel</button>
-        <button id="save-settings" class="send" type="submit">Save</button>
+        <button id="close-settings" class="plain" type="button">Cancel</button>
+        <button id="save-settings" class="do" type="submit">Save</button>
       </div>
     </form>
-  </dialog>
-
-  <!-- A schedule block's details: opens from the bottom when its title is tapped (block-sheet.mjs). -->
-  <dialog id="block-sheet" class="block-sheet" aria-labelledby="block-sheet-title">
-    <div class="sheet-inner">
-      <div class="sheet-handle" aria-hidden="true"></div>
-      <header class="sheet-head">
-        <p class="sheet-time"></p>
-        <button type="button" class="text-btn sheet-close">Close</button>
-        <h2 id="block-sheet-title" class="sheet-title"></h2>
-        <p class="sheet-kind"></p>
-        <p class="sheet-state"></p>
-      </header>
-      <div id="sheet-actions" class="sheet-actions" hidden>
-        <button id="sheet-did" class="quiet-pill" type="button">Did it</button>
-        <button id="sheet-later" class="quiet-pill" type="button" aria-expanded="false" aria-controls="move-form">Do it later</button>
-        <button id="sheet-skip" class="quiet-pill" type="button">Skip</button>
-      </div>
-      <form id="move-form" class="sheet-move" novalidate hidden>
-        <label for="move-day">Day</label>
-        <label id="move-start-label" for="move-start">Start</label>
-        <select id="move-day"></select>
-        <input id="move-start" type="time" aria-describedby="move-error">
-        <button id="move-send" class="send" type="submit">Move</button>
-        <p id="move-error" class="sheet-move-error" role="alert"></p>
-      </form>
-      <div class="sheet-body"></div>
-      <footer class="sheet-foot" hidden></footer>
-    </div>
-  </dialog>
-
-  <!-- An answer from the vault: opens from the bottom when an answered question is tapped (ask-tab.mjs). -->
-  <dialog id="answer-sheet" class="block-sheet answer-sheet" aria-labelledby="answer-sheet-title">
-    <div class="sheet-inner">
-      <div class="sheet-handle" aria-hidden="true"></div>
-      <header class="sheet-head">
-        <p class="sheet-time"></p>
-        <button type="button" class="text-btn sheet-close">Close</button>
-        <h2 id="answer-sheet-title" class="sheet-title"></h2>
-      </header>
-      <div class="sheet-body"></div>
-    </div>
   </dialog>
 
   <script type="module" src="app.js"></script>

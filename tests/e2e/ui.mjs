@@ -1,0 +1,60 @@
+// The ways through the app that every browser test shares.
+import { expect } from '@playwright/test';
+
+/** The row of a block, or of a goal's step. */
+export const row = (page, id) => page.locator(`.place .roll li[data-id="${id}"]`);
+export const status = (page) => page.locator('#status');
+export const panel = (page) => page.locator('#block');
+
+const rowNamed = (page, title) => page.locator('.place .roll li[data-id] .row').filter({ has: page.locator('.title').getByText(title, { exact: true }) });
+
+/** Puts a block in focus by the name on its row; a gym or cardio block then has the screen. */
+export async function openBlock(page, title) {
+  const button = rowNamed(page, title);
+  if (await button.getAttribute('aria-expanded') !== 'true') await button.click();
+  await expect(page.locator('.place #block')).toHaveCount(1); // a draft's has nothing in it to see
+}
+
+/** Moves the block in focus with the full form: any day, any time. */
+export async function moveTo(page, day, time) {
+  if (await page.locator('#move-form').isHidden()) {
+    if (await page.locator('#quick-time').isVisible()) await page.selectOption('#quick-time', 'other');
+    else await page.click('#quick-move');
+  }
+  await page.selectOption('#move-day', day);
+  if (time !== undefined) await page.fill('#move-start', time);
+  await page.click('#move-send');
+}
+
+export async function openWeek(page) {
+  await page.click('#nav-out');
+  await expect(page.locator('#week-view')).toBeVisible();
+}
+
+/** Opens a day in the week, from the day or from the week. */
+export async function openDay(page, day) {
+  if (await page.locator('#week-view').isHidden()) await openWeek(page);
+  await page.locator(`.week-day[data-day="${day}"] > .line`).click();
+  await expect(page.locator(`.week-day[data-day="${day}"] #day`)).toBeVisible();
+}
+
+export async function openGoals(page) {
+  if (await page.locator('#week-view').isHidden()) await openWeek(page);
+  await page.click('#agenda-toggle');
+  await page.click('#open-goals');
+  await expect(page.locator('#goals-view')).toBeVisible();
+}
+
+export async function openChat(page) {
+  if (await page.locator('#chat').isHidden()) await page.click('#nav-chat');
+  await expect(page.locator('#chat')).toBeVisible();
+}
+
+export async function say(page, text) {
+  await openChat(page);
+  await page.fill('#text', text);
+  await page.click('#send');
+}
+
+/** A message in the conversation. */
+export const message = (page, text) => page.locator('#talk > li', { hasText: text });

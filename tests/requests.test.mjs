@@ -108,3 +108,8 @@ test('recentRequests labels automatic Calendar checks, waiting or handled', () =
   const list = recentRequests({ log, waiting: [{ stem: '2026-12-15-110707-schedule', text: 're-plan from my calendar (automatic check: 1 moved)' }] });
   assert.deepEqual(list.map((r) => r.text), ['Calendar changed (1 moved)', 'Calendar changed (1 deleted)']);
 });
+
+test('his taps read as what he did, also when the log cut them short', () => {
+  assert.equal(requestLabel('changed in the app today: skipped "Gym" (16:30), reason: ill. Rebuild the rest of today.'), 'Skipped "Gym" (16:30), reason: ill');
+  assert.equal(requestLabel('changed in the app today: moved "Gym" from 16:30 to 18:15; skipped "Bi'), 'Moved "Gym" from 16:30 to 18:15; skipped "Bi');
+});

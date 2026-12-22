@@ -1,6 +1,6 @@
-// The block sheet: a schedule block's details, opened by tapping its title. Every block shows its
-// time, title, what it belongs to and its state; a block type can add its own body (KINDS below:
-// the gym logger and cardio now, meal prep in stage 5).
+// What a block in focus shows under its title: the goal it serves, what he can do with it, and for
+// some types a body of their own (KINDS below: the gym and cardio loggers). schedule-tab.mjs draws
+// the block itself, and puts this panel into its row or, when there is more to show, on a page.
 //
 // The loggers write vault notes directly (Märten's decision, 2026-12-07): a gym session goes into
 // routines/gym/<Name>.md (a `## Log` line and the `Last …` cells), the way the schedule routine
@@ -12,8 +12,6 @@ import { utf8ToBase64 } from './lib/capture.mjs';
 import { parseSplit, prefillSets, logWorkout, parseWeight } from './lib/gym.mjs';
 import { startingDraft, sessionOrder, moveName, lastSets, exerciseSuggestions, checkName, weightText } from './lib/session.mjs';
 import { KINDS as CARDIO_KINDS, kindOf, parseCardioNote, parseDuration, formatDuration, pace, logCardio, recentCardio } from './lib/cardio.mjs';
-
-const TIME_PREFIX = /^\d{2}:\d{2}\s*[–-]\s*\d{2}:\d{2}\s*/;
 
 export const SHEET_COPY = {
   offline: 'Offline — the workout is kept on this phone and saved when you are back online.',
@@ -139,6 +137,7 @@ function renderSplitMissing(body, path, note) {
 const gymKind = {
   name: 'gym',
   match: (item) => item.routine === 'gym' && !!item.split,
+  key: (day, item) => workoutKey(day, item.split),
   async render(ctx) {
     const { body, foot, item, day } = ctx;
     const path = splitPath(item.split);
@@ -152,8 +151,7 @@ const gymKind = {
     const draft = (!ctx.readOnly && readJson(key)) || startingDraft(split, day);
     const loggedToday = split.log.some((l) => l.date === day);
 
-    const finish = h('button', { type: 'button', id: 'finish-workout', class: 'send finish' }, 'Finish workout');
-    // The sheet covers the tab's status line, so a reason Finish refused is shown here.
+    const finish = h('button', { type: 'button', id: 'finish-workout', class: 'do finish' }, 'Finish workout');
     const error = h('p', { class: 'sheet-error', role: 'alert' });
     const store = () => {
       draft.finished = false;
@@ -307,7 +305,7 @@ const gymKind = {
     const known = h('datalist', { id: 'exercise-names' });
     const addError = h('p', { class: 'sheet-error', role: 'alert' });
     const addForm = h('form', { class: 'add-exercise', hidden: true },
-      nameBox, known, h('button', { type: 'submit', class: 'send add-go' }, 'Add'), addError);
+      nameBox, known, h('button', { type: 'submit', class: 'plain add-go' }, 'Add'), addError);
     const shown = () => draft.order.filter((n) => !draft.skipped.includes(n));
     const closeAdd = () => { addForm.hidden = true; addOpen.setAttribute('aria-expanded', 'false'); nameBox.value = ''; addError.textContent = ''; };
     const sectionOf = (name) => exercises.querySelector(`.exercise[data-name="${CSS.escape(name)}"]`);
@@ -366,7 +364,7 @@ const gymKind = {
         error.textContent = SHEET_COPY.invalid;
         return;
       }
-      writeJson(key, { ...draft, finished: true, item: { id: item.id, state: item.state, reason: item.reason } });
+      writeJson(key, { ...draft, finished: true, item: { id: item.id, text: item.text, start: item.start, end: item.end, state: item.state, reason: item.reason } });
       ctx.close();
       await saveWorkout(ctx, day, item.split);
     });
@@ -412,6 +410,7 @@ async function saveCardio(deps, day, id) {
 const cardioKind = {
   name: 'cardio',
   match: (item) => item.routine === 'running-cardio',
+  key: (day, item) => cardioKey(day, item.id),
   async render(ctx) {
     const { body, foot, item, day } = ctx;
     body.append(h('p', { class: 'sheet-note', text: 'Loading…' }));
@@ -451,7 +450,7 @@ const cardioKind = {
     body.append(h('section', { class: 'cardio-target', 'aria-label': 'Target' }, kindPicker, paceBig, targetText));
     showTarget();
 
-    const save = h('button', { type: 'button', id: 'finish-cardio', class: 'send finish' }, 'Save session');
+    const save = h('button', { type: 'button', id: 'finish-cardio', class: 'do finish' }, 'Save session');
     const paceOut = h('output', { id: 'cardio-pace', class: 'cardio-pace' });
     const paceLabel = h('span');
     function showPace() {
@@ -490,7 +489,7 @@ const cardioKind = {
         efforts));
       showPace();
       save.addEventListener('click', async () => {
-        writeJson(key, { ...draft, finished: true, item: { id: item.id, state: item.state, reason: item.reason } });
+        writeJson(key, { ...draft, finished: true, item: { id: item.id, text: item.text, start: item.start, end: item.end, state: item.state, reason: item.reason } });
         ctx.close();
         await saveCardio(ctx, day, item.id);
       });
@@ -522,139 +521,147 @@ const PENDING = [
   { re: /^ingesture\.cardio\.(\d{4}-\d{2}-\d{2})\.(.+)$/, save: (deps, m) => saveCardio(deps, m[1], m[2]) },
 ];
 
-// ---------- the sheet ----------
+// ---------- the panel ----------
 
-function kindLine(item) {
-  if (item.goal) return `Goal: ${item.goal}`;
-  if (item.routine) return `Routine: ${item.routine}${item.split ? ` · ${item.split}` : ''}`;
-  return '';
-}
-
-function stateLine({ draft, state, reason, where, later }) {
-  if (draft) return 'Draft from the week plan';
-  if (state === 'done' && later) return 'Not done'; // he has just unticked it
-  if (state === 'moved') return `Moved ${where}`;
-  if (state === 'unplaced') return where ? `Not placed: ${where}` : 'Not placed';
-  if (state === 'done') return 'Done';
-  if (state === 'skipped') return reason ? `Skipped: ${reason}` : 'Skipped';
-  return 'To do';
-}
+/** A block with a logger always has more to show than fits in the list. */
+export const hasLogger = (item) => KINDS.some((k) => k.match(item));
 
 /**
- * @param {{ dialog: HTMLDialogElement, getSettings(): object, fetchFn: Function,
- *   setStatus(text: string, kind?: string): void, setDone(day: string, item: object): void }} deps
+ * @param {{ getSettings(): object, fetchFn: Function, setStatus(text: string, kind?: string): void,
+ *   setDone(day: string, item: object): void, close(): void }} deps  close: takes the focus off the block
  */
 export function createBlockSheet(deps) {
-  const { dialog } = deps;
-  const q = (sel) => dialog.querySelector(sel);
+  const $ = (id) => document.getElementById(id);
+  const panel = $('block');
+  const park = $('block-park');
   const el = {
-    time: q('.sheet-time'), title: q('#block-sheet-title'), kind: q('.sheet-kind'), state: q('.sheet-state'),
-    body: q('.sheet-body'), foot: q('.sheet-foot'), close: q('.sheet-close'),
-    move: q('#move-form'), moveDay: q('#move-day'), moveStart: q('#move-start'),
-    moveStartLabel: q('#move-start-label'), moveError: q('#move-error'),
-    actions: q('#sheet-actions'), did: q('#sheet-did'), later: q('#sheet-later'), skip: q('#sheet-skip'),
+    about: $('block-about'), row: $('block-do'), time: $('quick-time'), quick: $('quick-move'), tomorrow: $('quick-tomorrow'),
+    back: $('block-back'), skip: $('block-skip'), did: $('block-did'), reason: $('skip-reason'),
+    move: $('move-form'), moveDay: $('move-day'), moveStart: $('move-start'), moveStartLabel: $('move-start-label'), moveError: $('move-error'),
+    body: panel.querySelector('.sheet-body'), foot: panel.querySelector('.sheet-foot'),
   };
-  let opened = 0; // only the newest open may draw its body
-  // For a block that can be moved: { days: [{ value, label }], day, today, start, onMove(day, start), onMoved() }.
-  let move = null;
-  // For a block that has ended or was not placed: what became of it, { onDid(), onSkip() }.
-  let choice = null;
+  let shown = null;    // the key of the block in the panel
+  let can = {};        // what he can do with it now, see show()
+  let opened = 0;      // only the newest block may draw its body
+  let form = false;    // the full form (any day, any time) instead of the quick row
+  let timeTouched = false;
 
-  el.move.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const error = move?.onMove(el.moveDay.value, el.moveStart.value);
-    if (error) {
-      el.moveError.textContent = error;
-      el.moveStart.setAttribute('aria-invalid', 'true');
-      el.moveStart.focus();
-      return;
+  function drawActions() {
+    const { move, times = [] } = can;
+    const choices = move ? [...times, { value: 'other', label: times.length ? 'Another time…' : 'Another day…' }] : [];
+    const was = el.time.value;
+    // Left alone while nothing changed: drawn again, the phone would close the list he has open.
+    const offered = JSON.stringify([shown, choices]);
+    if (offered !== el.time.dataset.offered) {
+      const sameBlock = el.time.dataset.of === shown;
+      Object.assign(el.time.dataset, { offered, of: shown });
+      el.time.replaceChildren(...choices.map(({ value, label }) => h('option', { value, text: label })));
+      if (sameBlock && was !== 'other' && choices.some((c) => c.value === was)) el.time.value = was;
+      else if (times.length) el.time.value = can.start ?? times[0].value;
     }
-    const { onMoved } = move;
-    dialog.close();
-    onMoved(); // after the close, which hands the focus to a row that was just redrawn
-  });
+    el.time.hidden = !times.length;
+    el.quick.hidden = !move;
+    el.quick.textContent = can.moveLabel ?? 'Move';
+    el.tomorrow.hidden = !move?.tomorrow;
+    el.back.hidden = !can.onBack;
+    el.back.textContent = can.backLabel ?? 'Put it back';
+    el.skip.hidden = !can.onSkip;
+    el.did.hidden = !can.onDid;
+    const open = form && !!move;
+    el.move.hidden = !open;
+    el.row.hidden = open || [...el.row.children].every((c) => c.hidden);
+    el.reason.hidden = !can.onReason;
+    if (can.onReason && document.activeElement !== el.reason) el.reason.value = can.reason ?? '';
+  }
 
   // The suggested time is for the suggested day; on another day the routine picks one unless he does.
-  let timeTouched = false;
   const clearError = () => { el.moveError.textContent = ''; el.moveStart.removeAttribute('aria-invalid'); };
+  const labelStart = () => { el.moveStartLabel.textContent = el.moveDay.value === can.move.today ? 'Start' : 'Start (optional)'; };
+  function openForm() {
+    const { move } = can;
+    form = true;
+    timeTouched = false;
+    clearError();
+    el.moveDay.replaceChildren(...move.days.map(({ value, label }) => h('option', { value, text: label })));
+    el.moveDay.value = move.day;
+    el.moveStart.value = move.start;
+    labelStart();
+    drawActions();
+    deps.grew();
+    el.moveDay.focus({ preventScroll: true });
+  }
   el.moveStart.addEventListener('input', () => { timeTouched = true; clearError(); });
   el.moveDay.addEventListener('change', () => {
     clearError();
-    if (!timeTouched) el.moveStart.value = el.moveDay.value === move.day ? move.start : '';
+    if (!timeTouched) el.moveStart.value = el.moveDay.value === can.move.day ? can.move.start : '';
     labelStart();
   });
-  function labelStart() {
-    el.moveStartLabel.textContent = el.moveDay.value === move.today ? 'Start' : 'Start (optional)';
-  }
-
-  function showMove(open) {
-    el.move.hidden = !open;
-    el.later.setAttribute('aria-expanded', String(open));
-    if (open && choice) el.moveDay.focus();
-  }
-  el.later.addEventListener('click', () => showMove(true));
-  // The dialog closes first, so its focus does not come back over the reason field.
-  el.did.addEventListener('click', () => { const { onDid } = choice; dialog.close(); onDid(); });
-  el.skip.addEventListener('click', () => { const { onSkip } = choice; dialog.close(); onSkip(); });
-
-  // Back on the phone closes the sheet instead of leaving the app: opening adds a history entry.
-  // Closing it another way steps back over that entry; that step's popstate must not close a sheet
-  // opened again right after.
-  let steppingBack = false;
-  window.addEventListener('popstate', () => {
-    if (steppingBack) { steppingBack = false; return; }
-    if (dialog.open) dialog.close();
+  el.move.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const { move } = can;
+    form = false; // the move draws the block again, with its quick row
+    const error = move.onMove(el.moveDay.value, el.moveStart.value);
+    if (!error) return;
+    form = true;
+    el.moveError.textContent = error;
+    el.moveStart.setAttribute('aria-invalid', 'true');
+    el.moveStart.focus();
   });
-  dialog.addEventListener('close', () => {
-    if (history.state?.sheet) { steppingBack = true; history.back(); }
-  });
-  el.close.addEventListener('click', () => dialog.close());
-  // A tap on the backdrop: the dialog itself is the target (its content fills it).
-  dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); });
 
-  async function open(item, ctx) {
+  el.time.addEventListener('change', () => { if (el.time.value === 'other') openForm(); });
+  el.quick.addEventListener('click', () => {
+    if (el.time.hidden) { openForm(); return; }
+    const error = can.move.onMove(can.move.today, el.time.value);
+    if (error) deps.setStatus(error, 'error');
+  });
+  el.tomorrow.addEventListener('click', () => can.move.onMove(can.move.tomorrow, ''));
+  el.back.addEventListener('click', () => can.onBack());
+  el.skip.addEventListener('click', () => can.onSkip());
+  el.did.addEventListener('click', () => can.onDid());
+  el.reason.addEventListener('input', () => can.onReason(el.reason.value));
+
+  /**
+   * Fills the panel for the block in focus; called again on every redraw, which keeps a logger's body
+   * and what he is typing. `ctx`: { key, day, readOnly, parsed, can } with
+   *   can: { move?: { today, tomorrow, days, day, start, onMove(day, start) }, times?, start?,
+   *     onSkip?, onDid?, onBack?, backLabel?, onReason?, reason? }
+   */
+  function show(item, ctx) {
+    can = ctx.can;
+    const same = shown === ctx.key;
+    if (!same) form = false;
+    el.about.textContent = item.goal ? `Goal: ${item.goal}` : '';
+    el.about.hidden = !item.goal;
+    shown = ctx.key;
+    drawActions();
+    if (same) return;
     const token = ++opened;
-    el.time.textContent = item.start ? `${item.start}–${item.end}` : '';
-    el.time.hidden = !item.start;
-    el.title.textContent = item.text.replace(TIME_PREFIX, '');
-    el.kind.textContent = kindLine(item);
-    el.kind.hidden = !el.kind.textContent;
-    el.state.textContent = stateLine(ctx);
-    el.state.dataset.state = ctx.draft ? 'draft' : ctx.later ? 'open' : ctx.state;
-    move = ctx.move ?? null;
-    choice = ctx.choice ?? null;
-    el.actions.hidden = !choice || !!ctx.later; // the row has just asked: only the time is left
-    el.later.hidden = !move;
-    timeTouched = false;
-    clearError();
-    if (move) {
-      el.moveDay.replaceChildren(...move.days.map(({ value, label }) => h('option', { value, text: label })));
-      el.moveDay.value = move.day;
-      el.moveStart.value = move.start;
-      labelStart();
-    }
     el.body.replaceChildren();
     el.foot.replaceChildren();
     el.foot.hidden = true;
-    if (!dialog.open) {
-      dialog.showModal();
-      history.pushState({ sheet: true }, '');
-    }
-    showMove(!!move && (!choice || !!ctx.later)); // after the dialog is open, so the day can take the focus
-    const kind = KINDS.find((k) => k.match(item));
-    if (kind && !ctx.later) {
-      await kind.render({
-        ...deps, ...ctx, item, body: el.body, foot: el.foot,
-        isCurrent: () => token === opened && dialog.open,
-        close: () => dialog.close(),
-      });
-    }
+    KINDS.find((k) => k.match(item))?.render({
+      ...deps, ...ctx, item, body: el.body, foot: el.foot, isCurrent: () => token === opened && shown === ctx.key,
+    });
   }
 
   let flushing = false;
   return {
-    open,
-    close: () => dialog.close(),
+    /** Whether this block has a session on this phone that he has not finished. */
+    hasDraft(day, item) {
+      const kind = item && KINDS.find((k) => k.match(item));
+      const draft = kind && readJson(kind.key(day, item));
+      return !!draft && !draft.finished;
+    },
+    panel,
+    foot: el.foot,
+    show,
+    hide() {
+      if (shown === null) return;
+      shown = null;
+      form = false;
+      park.append(panel);
+      panel.append(el.foot);
+    },
     /** Saves the sessions finished on this phone but not saved yet (offline, or the app closed). */
     async savePending() {
       if (flushing) return;

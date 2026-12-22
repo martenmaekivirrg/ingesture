@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { isoWeek, weekDays, weekPlanPath, parseWeekPlan, daySource } from '../lib/week.mjs';
+import { isoWeek, weekDays, weekPlanPath, parseWeekPlan, daySource, weekRange } from '../lib/week.mjs';
 
 const PLAN = readFileSync(new URL('../fixtures/schedule/2026-W50-plan.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
@@ -61,4 +61,9 @@ test('parseWeekPlan keeps the gym split', () => {
   const p = parseWeekPlan(PLAN);
   assert.equal(p.days['2026-12-07'][1].split, 'Legs');
   assert.equal(p.days['2026-12-07'][0].split, undefined);
+});
+
+test('a week reads as its days, with both months when it has two', () => {
+  assert.equal(weekRange('2026-W50'), '7–13 December');
+  assert.equal(weekRange('2026-W49'), '30 November–6 December');
 });

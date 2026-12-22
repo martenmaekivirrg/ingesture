@@ -1,4 +1,4 @@
-// The Schedule tab's side of learning: "Why did you move this?" for a change the routine could
+// The planner's side of learning, asked in the chat: "Why did you move this?" for a change the routine could
 // not explain (or "You keep skipping this. Why?" for a skip pattern), the changes it suggests
 // after an answer, and the list of rules it follows. Reads three vault files; every answer,
 // decision or removal goes back as a Schedule request, so the routine stays the only writer.
@@ -27,7 +27,7 @@ const HEADINGS = { moved: 'Why did you move this?', removed: 'Why did you remove
 const keyOf = (id, text) => `${id} ${text}`;
 const remember = (key) => localStorage.setItem(DONE_KEY, JSON.stringify([...doneIds().filter((k) => k !== key), key].slice(-DONE_MAX)));
 
-export function createLearned({ root, getSettings, fetchFn, send, setStatus }) {
+export function createLearned({ root, getSettings, fetchFn, send, setStatus, onChange }) {
   const q = (s) => root.querySelector(s);
   const el = {
     why: q('#why'), heading: q('#why-heading'), text: q('#why-text'), form: q('#why-form'),
@@ -40,7 +40,6 @@ export function createLearned({ root, getSettings, fetchFn, send, setStatus }) {
   let rules = [];
   let questions = [];
   let suggestions = [];
-  let view = { mode: 'day', isToday: true };
   let shown = null;     // the question on screen
   let card = null;      // the suggestion on screen
   let editKey = null;   // the suggestion whose Edit form is open; kept if a send fails, so his text comes back
@@ -59,8 +58,7 @@ export function createLearned({ root, getSettings, fetchFn, send, setStatus }) {
   };
 
   function render() {
-    const today = view.mode === 'day' && view.isToday;
-    const question = today ? openQuestion() : null;
+    const question = openQuestion();
     el.why.hidden = !question;
     if (question) {
       if (shown?.id !== question.id) el.answer.value = '';
@@ -69,8 +67,9 @@ export function createLearned({ root, getSettings, fetchFn, send, setStatus }) {
       el.send.disabled = sending || !el.answer.value.trim();
     }
     shown = question;
-    drawCard(today ? openSuggestion() : null);
+    drawCard(openSuggestion());
     drawRules();
+    onChange();
   }
 
   function drawCard(suggestion) {
@@ -188,8 +187,9 @@ export function createLearned({ root, getSettings, fetchFn, send, setStatus }) {
       else if (proposed.kind === 'missing') suggestions = [];
       render();
     },
-    draw(next) {
-      view = next;
+    /** How many of its questions wait for him. */
+    get waiting() { return Number(!!shown) + Number(!!card); },
+    draw() {
       armed = null;
       render();
     },

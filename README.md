@@ -6,7 +6,11 @@ A small installable web app for capturing a thought (typed, or dictated with the
 - Every capture is saved on the device first (IndexedDB) and uploaded with the GitHub *Create or update file contents* API, so nothing is lost offline.
 - The GitHub token is a fine-grained token for one repository, typed in by the user and stored only in that browser.
 
-The **Schedule** tab plans your day: type what is on your mind, and a scheduled Claude run in the vault repository turns it into calendar events and tasks. Every block counts as done once it has ended. Untick one that did not happen and choose "Do it later" or "Skip": only a skipped activity is crossed out. What the plan moved to another day or could not place sits behind one line under the day. Changes save by themselves. It needs that routine and your own Google OAuth client; it does nothing without them.
+The app opens on **your day**: what is on now or next, then the plan. Tap a block to move it to a free time or to tomorrow, skip it, or say you did it; a workout opens with its log. Every block counts as done once it has ended, and only a skipped one is crossed out. What the plan moved to another day or could not place sits behind one line under the day. Changes save by themselves, with an Undo.
+
+The box at the bottom opens the **chat**. Write what is on your mind, and a scheduled Claude run in the vault repository turns it into calendar events and tasks; ask a question, and the answer comes from your notes. Turn on **Ingest** to put the text, a photo or a file into the vault instead. Planning needs that routine and your own Google OAuth client; it does nothing without them.
+
+The half-filled circle beside the date has five colour themes and the settings.
 
 ## Opening the app with text (link contract)
 
@@ -16,7 +20,8 @@ Another app, such as a Home-screen widget, can hand over finished text (a dictat
 https://martenmaekivirrg.github.io/ingesture/?tab=<ingest|schedule|ask>&focus=1#text=<URL-encoded text>
 ```
 
-- The text goes into that tab's box (with no valid `tab`, the tab that opens anyway), below any draft. It is **never sent**: you check it and tap Send.
+- The text goes into the chat's box, below any draft, and `tab` says where Send takes it: `ingest` to the vault (the Ingest switch is on), `schedule` to the planner, `ask` to your notes. With no valid `tab` the app works that out from the text. It is **never sent**: you check it and tap Send.
+- Without text, `?tab=ingest` and `?tab=ask` open the chat, and `?tab=schedule` opens the day (the chat with `&focus=1`).
 - Put the text in the fragment, `#text=`: a browser never sends the fragment to the server, so the words stay out of its logs. `?text=` also works, but is not preferred.
 - The text is trimmed and cut at 2,000 characters (the status line says when). Empty text is ignored. A share from another app (`?shared=1`) wins over it.
 - The address is cleared at once, so a reload does not add the text again.
@@ -25,11 +30,11 @@ https://martenmaekivirrg.github.io/ingesture/?tab=<ingest|schedule|ask>&focus=1#
 
 The My Day widget on the phone sends without opening the app. Tap Ingest, Schedule or Ask, say or type the text, tap Send:
 
-1. The widget creates an event in the hidden "Ingesture inbox" Google calendar, through Claude's Google Calendar connector. The event's title is the tab (`ingest`, `schedule` or `ask`), its description the text. No token is kept in the widget.
+1. The widget creates an event in the hidden "Ingesture inbox" Google calendar, through Claude's Google Calendar connector. The event's title is where it goes (`ingest`, `schedule` or `ask`), its description the text. No token is kept in the widget.
 2. Google pings the relay (a Supabase Edge Function, see `relay/README.md`). The relay writes the capture into the vault, `inbox/` or `schedule/inbox/`, with the same file names and commit messages as the app, then deletes the event. This takes about a second.
-3. The vault's workflows file or plan it as for any capture. An Ask answer shows up in the app's Ask tab the next time you open it, with the questions you sent elsewhere.
+3. The vault's workflows file or plan it as for any capture. An answer shows up in the app's chat the next time you open it, with the questions you sent elsewhere.
 
-The widget shows "Sent to <tab>" for 15 minutes; tapping that row opens the tab in the app. If Android asks before the first send, the button says "Tap again" (or "Send") for 20 seconds.
+The widget shows "Sent to <tab>" for 15 minutes; tapping that row opens the app there. If Android asks before the first send, the button says "Tap again" (or "Send") for 20 seconds.
 
 **Where it can get stuck.** Anything that could not be filed stays as an event in the inbox calendar, so nothing is lost, and the widget shows "N captures not filed yet" once one has waited over 3 minutes. Likely causes and fixes:
 

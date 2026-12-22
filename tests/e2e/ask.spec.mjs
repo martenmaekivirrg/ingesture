@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openChat, say, message, status } from './ui.mjs';
 
 const SETTINGS = { owner: 'martenmaekivirrg', repo: 'm6nsa-vault', branch: 'main', token: 'test-token' };
 const CONTENTS = '/repos/martenmaekivirrg/m6nsa-vault/contents/';
@@ -53,12 +54,7 @@ async function offline(page) {
   await page.route('https://api.github.com/**', (r) => r.abort('internetdisconnected'));
 }
 
-async function ask(page, text) {
-  await page.locator('#ask-text').fill(text);
-  await page.locator('#ask-send').click();
-}
-
-const rowFor = (page, text) => page.locator('#question-list li', { hasText: text });
+const QUESTION = 'What did Maltz say about self-image?';
 
 test.beforeEach(async ({ page, context }) => {
   await context.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
@@ -66,101 +62,111 @@ test.beforeEach(async ({ page, context }) => {
   await page.addInitScript((s) => localStorage.setItem('ingesture.settings', JSON.stringify(s)), SETTINGS);
 });
 
-test('with no questions yet, the tab says where answers come from', async ({ page }) => {
+test('an empty chat says what can be written in it', async ({ page }) => {
   await mockRepo(page, {});
-  await page.goto('/?tab=ask');
-  await expect(page.locator('#ask-empty')).toHaveText('Answers come from your notes only, a few minutes after you ask. Try: “What did Maltz say about self-image?”');
-  await ask(page, 'What did Maltz say about self-image?');
-  await expect(page.locator('#ask-empty')).toBeHidden();
-  await expect(page.locator('#questions')).toBeVisible();
+  await page.goto('/');
+  await openChat(page);
+  await expect(page.locator('#talk-empty')).toHaveText('Tell the planner what changes, or ask your notes something. Turn on Ingest to put a thought into your vault.');
+  await say(page, QUESTION);
+  await expect(page.locator('#talk-empty')).toBeHidden();
 });
 
-test('sending a question uploads a capture marked ask', async ({ page }) => {
+test('a question uploads a capture marked ask, and says that it went to the notes', async ({ page }) => {
   const log = await mockRepo(page, {});
-  await page.goto('/?tab=ask');
-  await expect(page.locator('#ask-text')).toHaveAttribute('placeholder', 'Ask your notes…');
-  await ask(page, 'What did Maltz say about self-image?');
-  await expect(page.locator('#ask-status')).toHaveText('✓ asked — the answer comes in a few minutes');
+  await page.goto('/');
+  await say(page, QUESTION);
+  await expect(status(page)).toHaveText('✓ asked — the answer comes in a few minutes');
   const put = log.puts.find((p) => p.path === `inbox/${STEM}.md`);
   expect(put).toBeTruthy();
   expect(put.body.message).toBe(`ingesture: capture ${STEM}`);
   expect(put.text).toContain('source: ask');
-  expect(put.text).toContain('What did Maltz say about self-image?');
-  await expect(rowFor(page, 'What did Maltz say')).toContainText('waiting');
-  await expect(page.locator('#ask-text')).toHaveValue('');
+  expect(put.text).toContain(QUESTION);
+  await expect(message(page, QUESTION)).toContainText('Asked your notes. The answer comes in a few minutes.');
+  await expect(page.locator('#text')).toHaveValue('');
 });
 
-test('an answer that arrives is shown in the answer sheet', async ({ page }) => {
+test('a message that went to the wrong place goes to the other with one tap', async ({ page }) => {
+  const log = await mockRepo(page, {});
+  await page.goto('/');
+  await say(page, 'Bike or run, what is better after legs');
+  await expect(message(page, 'Bike or run')).toContainText('Sent to your planner.');
+  await page.clock.setFixedTime('2026-12-07T16:02:20Z');
+  await page.getByRole('button', { name: 'Ask my notes instead' }).click();
+  await expect(message(page, 'Bike or run').last()).toContainText('Asked your notes.');
+  await expect.poll(() => log.puts.length).toBe(2);
+  expect(log.puts[1].text).toContain('source: ask');
+});
+
+test('an answer that arrives is counted in the footer and shown under its question', async ({ page }) => {
   const files = {};
   await mockRepo(page, files);
-  await page.goto('/?tab=ask');
-  await ask(page, 'What did Maltz say about self-image?');
-  await expect(rowFor(page, 'What did Maltz say')).toContainText('waiting');
+  await page.goto('/');
+  await say(page, QUESTION);
+  await expect(message(page, QUESTION)).toContainText('Asked your notes.');
   files[ANSWER_PATH] = { text: ANSWER, sha: 'a1' };
-  await page.getByRole('tab', { name: 'Ingest' }).click();
-  await page.getByRole('tab', { name: 'Ask' }).click();
-  const row = rowFor(page, 'What did Maltz say');
-  await expect(row).toContainText('answered · 18:05');
-  await row.getByRole('button').click();
-  const sheet = page.locator('#answer-sheet');
-  await expect(sheet).toBeVisible();
-  await expect(sheet.locator('#answer-sheet-title')).toHaveText('What did Maltz say about self-image?');
-  await expect(sheet).toContainText('Maltz says your self-image sets the limits');
-  await expect(sheet.locator('strong')).toHaveText('self-image');
-  await expect(sheet).toContainText('From your notes:');
-  await expect(sheet.locator('.answer-sources li')).toHaveText(['Psycho-Cybernetics', 'Self-image']);
-  await sheet.getByRole('button', { name: 'Close' }).click();
-  await expect(sheet).toBeHidden();
+  await page.reload();
+  await expect(page.locator('#nav-chat')).toHaveText('1 new answer');
+  await openChat(page);
+  const answer = message(page, QUESTION).locator('.theirs');
+  await expect(answer).toContainText('Maltz says your self-image sets the limits');
+  await expect(answer.locator('strong')).toHaveText('self-image');
+  await expect(answer.locator('.src')).toHaveText('From your notes: Psycho-Cybernetics, Self-image');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#nav-chat')).toHaveText('Write anything…'); // seen
 });
 
 test('answer markup is shown as text, never as HTML', async ({ page }) => {
   const files = {};
   await mockRepo(page, files);
-  await page.goto('/?tab=ask');
-  await ask(page, 'Trick question');
+  await page.goto('/');
+  await say(page, 'What is <b>grit</b>?');
+  await expect(message(page, 'What is <b>grit</b>?')).toContainText('Asked your notes.');
   files[ANSWER_PATH] = { text: ANSWER.replace(/Maltz says[^\n]*/, '<img src=x onerror="window.pwned=1"> hello'), sha: 'a1' };
-  await page.getByRole('tab', { name: 'Ingest' }).click();
-  await page.getByRole('tab', { name: 'Ask' }).click();
-  await rowFor(page, 'Trick question').getByRole('button').click();
-  const sheet = page.locator('#answer-sheet');
-  await expect(sheet).toContainText('<img src=x onerror="window.pwned=1"> hello');
-  await expect(sheet.locator('img')).toHaveCount(0);
+  await page.reload();
+  await openChat(page);
+  await expect(page.locator('#talk')).toContainText('<img src=x onerror="window.pwned=1"> hello');
+  await expect(page.locator('#talk img, #talk b')).toHaveCount(0);
   expect(await page.evaluate(() => window.pwned)).toBeUndefined();
 });
 
-test('an answered question still opens offline after a reload', async ({ page }) => {
+test('an answered question is still there offline after a reload', async ({ page }) => {
   const files = {};
   await mockRepo(page, files);
-  await page.goto('/?tab=ask');
-  await ask(page, 'What did Maltz say about self-image?');
+  await page.goto('/');
+  await say(page, QUESTION);
+  await expect(message(page, QUESTION)).toContainText('Asked your notes.');
   files[ANSWER_PATH] = { text: ANSWER, sha: 'a1' };
-  await page.getByRole('tab', { name: 'Ingest' }).click();
-  await page.getByRole('tab', { name: 'Ask' }).click();
-  await expect(rowFor(page, 'What did Maltz say')).toContainText('answered');
+  await page.reload();
+  await expect(page.locator('#nav-chat')).toHaveText('1 new answer');
   await offline(page);
   await page.reload();
-  await rowFor(page, 'What did Maltz say').getByRole('button').click();
-  await expect(page.locator('#answer-sheet')).toContainText('Maltz says your self-image');
+  await openChat(page);
+  await expect(message(page, QUESTION)).toContainText('Maltz says your self-image');
 });
 
 test('a question sent offline waits on the phone', async ({ page }) => {
   await offline(page);
-  await page.goto('/?tab=ask');
-  await ask(page, 'Is this kept?');
-  const row = rowFor(page, 'Is this kept?');
-  await expect(row).toContainText('waiting');
-  await expect(row).toContainText('not sent yet');
+  await page.goto('/');
+  await say(page, 'Is this kept?');
+  await expect(message(page, 'Is this kept?')).toContainText('Kept on this phone until you are online.');
 });
 
-test('an answer to a question another device sent is listed and opens', async ({ page }) => {
+test('a question that went out just before the app was closed is not called unsent', async ({ page }) => {
+  await mockRepo(page, { [ANSWER_PATH]: { text: ANSWER, sha: 'a1' } });
+  await page.addInitScript((q) => localStorage.setItem('ingesture.ask', JSON.stringify([q])), { id: 'x1', stem: STEM, text: QUESTION, asked: '2026-12-07T16:02:11Z', sent: false });
+  await page.goto('/');
+  await openChat(page);
+  await expect(message(page, QUESTION)).toContainText('Maltz says your self-image');
+});
+
+test('an answer to a question another device sent is listed', async ({ page }) => {
   const elsewhere = '2026-12-06-170405-ask';
   const files = { [`ask/2026/12/${elsewhere}.md`]: { text: ANSWER, sha: 'e1' } };
   const log = await mockRepo(page, files);
-  await page.goto('/?tab=ask');
-  const row = rowFor(page, 'What did Maltz say about self-image?');
-  await expect(row).toContainText('answered · 18:05');
-  await row.getByRole('button').click();
-  await expect(page.locator('#answer-sheet')).toContainText('Maltz says your self-image');
+  await page.goto('/');
+  await openChat(page);
+  await expect(message(page, QUESTION)).toContainText('Sun 6.12, 17:04');
+  await expect(message(page, QUESTION)).toContainText('Maltz says your self-image');
   expect(log.puts).toHaveLength(0); // listing answers never sends anything
 });
 
@@ -222,7 +228,7 @@ test.describe('Review list', () => {
     expect(puts[0].path).toBe('schedule/inbox/2026-12-13-120000-schedule.md');
     expect(puts[0].body.message).toBe('ingesture: schedule 2026-12-13-120000-schedule');
     expect(puts[0].text.endsWith('Vault review 2026-W50:\nr1 fix: link to [[Desirable difficulties]] and fix the spelling\nr2 keep\n')).toBe(true);
-    await page.goto('/?tab=ask'); // a ?tab= link is not remembered, so a plain reload would open Ingest
+    await page.goto('/?tab=ask');
     await expect(page.locator('#review-list li').nth(0)).toContainText('sent');
     await expect(page.locator('#review-list li').nth(1)).toContainText('sent');
     await expect(page.locator('#review-send')).toBeHidden();
@@ -231,7 +237,29 @@ test.describe('Review list', () => {
   test('a file with nothing open shows no list', async ({ page }) => {
     await mockRepo(page, { 'schedule/weeks/2026-W50-review.md': { text: REVIEW_W50.replace(/- \[ \]/g, '- [x]'), sha: 'r' } });
     await page.goto('/?tab=ask');
-    await expect(page.locator('#ask-text')).toBeVisible();
+    await expect(page.locator('#text')).toBeVisible();
     await expect(page.locator('#review')).toBeHidden();
   });
+});
+
+test('replies from before this phone had the app are not called new', async ({ page }) => {
+  await mockRepo(page, { [ANSWER_PATH]: { text: ANSWER, sha: 'a1' } });
+  await page.addInitScript(() => localStorage.setItem('ingesture.requestsSeen', '[]')); // from the old app
+  await page.goto('/');
+  await expect.poll(() => page.evaluate(() => (localStorage.getItem('ingesture.ask') ?? '').includes('Maltz'))).toBe(true);
+  await expect(page.locator('#nav-chat')).toHaveText('Write anything…');
+  await openChat(page);
+  await expect(message(page, QUESTION)).toBeVisible();
+});
+
+test('a thought sent without Ingest can still go into the vault', async ({ page }) => {
+  const log = await mockRepo(page, {});
+  await page.goto('/');
+  await say(page, 'Discipline is remembering what you want');
+  await expect(message(page, 'Discipline')).toContainText('Sent to your planner.');
+  await page.clock.setFixedTime('2026-12-07T16:02:20Z');
+  await page.getByRole('button', { name: 'Also put it in my vault' }).click();
+  await expect(message(page, 'Discipline').last()).toContainText('In your vault.');
+  expect(log.puts.at(-1).path).toMatch(/^inbox\/.*-text\.md$/);
+  expect(log.puts.at(-1).text).toContain('Discipline is remembering what you want');
 });

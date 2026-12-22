@@ -1,7 +1,11 @@
 import { idbStore, enqueue, flush } from './lib/queue.mjs';
 import { putUnique } from './lib/github.mjs';
-import { createTabs, createScheduleTab, rememberedTab, COPY } from './schedule-tab.mjs';
-import { createAskTab, ASK_COPY } from './ask-tab.mjs';
+import { createScheduleTab, COPY } from './schedule-tab.mjs';
+import { createAskTab, answerNode, ASK_COPY } from './ask-tab.mjs';
+import { createTalk } from './talk.mjs';
+import { createShell } from './shell.mjs';
+import { createLook } from './look.mjs';
+import { routeOf, boxLabel } from './lib/talk.mjs';
 import { resizeToJpegB64 } from './lib/image.mjs';
 import { coalesce } from './lib/sender.mjs';
 import { originalExt, tooLarge, isImage } from './lib/fileupload.mjs';
@@ -15,7 +19,8 @@ const el = {
   text: $('text'), hint: $('hint'), photo: $('photo'),
   photoPanel: $('photo-panel'), photoPreview: $('photo-preview'), photoMore: $('photo-more'), removePhoto: $('remove-photo'),
   file: $('file'), filePanel: $('file-panel'), fileList: $('file-list'), removeFiles: $('remove-files'),
-  send: $('send'), status: $('status'), queued: $('queued'),
+  send: $('send'), status: $('status'), strip: $('strip'), undo: $('undo'),
+  box: $('nav-chat'), ingest: $('ingest'), ingestRow: $('ingest-row'),
   settings: $('settings'), settingsForm: $('settings-form'), openSettings: $('open-settings'), closeSettings: $('close-settings'),
   owner: $('owner'), repo: $('repo'), branch: $('branch'), token: $('token'),
 };
@@ -62,47 +67,182 @@ el.settingsForm.addEventListener('submit', () => {
     branch: el.branch.value.trim(), token: el.token.value.trim(),
   };
   saveSettings(settings);
-  setStatus('Settings saved.');
-  if (activeTab === 'schedule') scheduleTab.show(); // the day could not load without a token
+  setStatus('Settings saved.', 'ok');
+  scheduleTab.show(); // the day could not load without a token
+  askTab.load();
   sendQueued();
 });
 
 // ---------- status ----------
 
-// Each tab has its own status line; shared messages go to the one on screen.
-let activeTab = 'ingest';
-const statusLines = { ingest: el.status, schedule: $('schedule-status'), ask: $('ask-status') };
+// One line above the footer, or above what he writes while the chat is open. What went well leaves
+// by itself; an error, and anything that waits for him, stays until the next message.
+const OK_MS = 5000;
+const UNDO_MS = 60000; // about as long as a change stays on this phone
+const KEPT = '. Offline: kept on this phone.';
+let statusTimer = null;
+let undo = null; // takes back the change the line tells about
 
-function setStatus(text, kind = '', tab = activeTab) {
-  const line = statusLines[tab];
-  line.textContent = text;
-  line.className = `status ${kind}`.trim();
+/** `undo`: a function that takes the change back (its `gone` runs when it is no longer offered); `only`: do it only if one of these is what the line says. */
+function setStatus(text, kind = '', { undo: back = null, only } = {}) {
+  if (only && !only.includes(el.status.textContent)) return;
+  if (undo && text === COPY.saved) { // the line still offers to take the change back
+    if (el.status.textContent.endsWith(KEPT)) el.status.textContent = el.status.textContent.slice(0, -KEPT.length);
+    return;
+  }
+  if (undo && text === COPY.offline) { // and so it does without a connection
+    if (!el.status.textContent.endsWith(KEPT)) el.status.textContent += KEPT;
+    return;
+  }
+  clearTimeout(statusTimer);
+  const old = undo;
+  undo = back;
+  el.undo.hidden = !back;
+  el.status.textContent = text;
+  el.strip.dataset.kind = kind;
+  if (kind === 'ok') statusTimer = setTimeout(() => setStatus(''), back ? UNDO_MS : OK_MS);
+  old?.gone?.();
+}
+function dropUndo() { if (undo) setStatus(''); }
+el.undo.addEventListener('click', () => { const back = undo; setStatus(''); back?.(); });
+
+// What is still on the phone: when one of them goes, the line says nothing is left waiting.
+let waiting = new Set();
+async function noteWaiting() { waiting = new Set((await store.all()).map((i) => i.id)); }
+
+// ---------- the last things sent from this phone, for the chat ----------
+
+const KEEP = 10;
+function readList(key) { try { const l = JSON.parse(localStorage.getItem(key)); return Array.isArray(l) ? l : []; } catch { return []; } }
+function writeList(key, list) { try { localStorage.setItem(key, JSON.stringify(list.slice(-KEEP))); } catch { /* private mode: this session only */ } }
+const CAPTURES = 'ingesture.captures';
+const OUTBOX = 'ingesture.outbox'; // requests GitHub has not listed yet
+const remember = (key, item, text) => writeList(key, [...readList(key), { id: item.id, stem: item.stem, text, sent: false }]);
+function markSent(uploaded) {
+  for (const key of [CAPTURES, OUTBOX]) {
+    writeList(key, readList(key).map((m) => { const u = uploaded.find((x) => x.id === m.id); return u ? { ...m, sent: true, stem: u.stem } : m; }));
+  }
+  const typed = uploaded.find((u) => u.id === mine?.id);
+  if (typed) mine = typed;
 }
 
-// The captures still on the phone after the last send round (offline, no token, or left from an
-// earlier visit): when one of them goes, the status line says nothing is left waiting.
-let waiting = new Set();
+let requests = [];
+let mine = null; // { id, stem } of the message he typed last
+const talk = createTalk({ roll: $('talk-roll'), list: $('talk'), empty: $('talk-empty'), answerNode, onOther: (m, to) => deliver(m.text, to).catch((err) => setStatus(`Could not save the message: ${err.message}`, 'error')) });
+const read = { requests: false, answers: false }; // whether each has been read from the vault once
 
-async function showQueued() {
-  const items = await store.all();
-  waiting = new Set(items.map((i) => i.id));
-  const n = items.length;
-  el.queued.hidden = n === 0;
-  el.queued.textContent = n ? `queued (${n})` : '';
+function onRequests(list) {
+  requests = list;
+  read.requests = true;
+  // Listed, or so old that the list has moved past it: the phone need not keep it any more.
+  const oldest = list.at(-1)?.stem ?? '';
+  writeList(OUTBOX, readList(OUTBOX).filter((o) => !o.sent || (!list.some((r) => r.stem === o.stem) && o.stem > oldest)));
+  drawTalk();
+}
+
+function drawTalk() {
+  talk.draw({ requests, questions: askTab.list(), captures: readList(CAPTURES), outbox: readList(OUTBOX) }, { mine: mine?.stem, open: shell.open === 'chat' && !document.hidden, whole: read.requests && read.answers });
+  drawBox();
+}
+function drawBox() {
+  const questions = scheduleTab.waiting;
+  const answers = talk.fresh;
+  const files = ingest ? chosen() : 0;
+  el.box.firstElementChild.textContent = boxLabel({ draft: el.text.value, questions, answers, files });
+  el.box.dataset.calls = String(!el.text.value.trim() && !files && !!(questions || answers));
+}
+
+// ---------- the box he writes in ----------
+
+let ingest = false; // on: into the vault as it is; off: to the planner, or a question for his notes
+let intent = null;  // where the next message goes when a link said so
+const DRAFT = 'ingesture.draft';
+const PARKED = 'ingesture.parked'; // drafts put aside for a link or a share that goes elsewhere
+const chosen = () => (state.photo ? 1 + state.extraPhotos.length : 0) + state.files.length;
+
+function setIngest(on) {
+  ingest = on;
+  el.ingest.setAttribute('aria-checked', String(on));
+  el.ingestRow.hidden = !on;
+  el.photoPanel.hidden = !on || !state.photo;
+  el.filePanel.hidden = !on || !state.files.length;
+  el.text.placeholder = on ? 'Notes for your vault…' : 'Write anything…';
+  el.send.textContent = on ? 'Ingest' : 'Send';
+  changed();
+}
+el.ingest.addEventListener('click', () => { intent = null; setIngest(!ingest); });
+
+// Kept on the phone: opening the app again from its icon must not lose what he was writing.
+function changed() {
+  const text = el.text.value;
+  const has = text.trim() || el.hint.value.trim() || (ingest && (chosen() || state.url));
+  try {
+    if (has) localStorage.setItem(DRAFT, JSON.stringify({ text, hint: el.hint.value, ingest, intent }));
+    else localStorage.removeItem(DRAFT);
+  } catch { /* private mode: until the app is closed */ }
+  updateSendButton();
+  drawBox();
+}
+function restoreDraft() {
+  let kept = null;
+  try { kept = JSON.parse(localStorage.getItem(DRAFT)); } catch { /* nothing kept */ }
+  if (kept) fillBox(kept);
+}
+function fillBox(kept) {
+  el.text.value = String(kept.text ?? '');
+  el.hint.value = String(kept.hint ?? '');
+  intent = ['ask', 'schedule'].includes(kept.intent) ? kept.intent : null;
+  setIngest(!!kept.ingest);
+}
+
+const goesTo = () => (ingest ? 'ingest' : intent ?? '');
+// One draft per place: words for his notes must not go to the planner with a link's text under them.
+// The one put aside comes back when the box is empty again. Photos and files are the vault's anyway.
+function park(to) {
+  if (goesTo() === to || !(el.text.value.trim() || el.hint.value.trim())) return;
+  writeList(PARKED, [...readList(PARKED), { text: el.text.value, hint: el.hint.value, ingest, intent }]);
+  el.text.value = '';
+  el.hint.value = '';
+}
+function unpark() {
+  const list = readList(PARKED);
+  const kept = list.pop();
+  if (!kept || el.text.value.trim() || el.hint.value.trim()) return;
+  writeList(PARKED, list);
+  fillBox(kept);
+}
+
+// What he chose for the vault, in the phone's database: it holds files, localStorage only words.
+// One write after the other, each with what is chosen by then.
+let keeping = Promise.resolve();
+function keepChosen() {
+  keeping = keeping.then(() => {
+    const { photo, extraPhotos, files, url, fromShare } = state;
+    return chosen() || url ? store.keepDraft({ photo, extraPhotos, files, url, fromShare }) : store.keepDraft(null);
+  }).catch(() => { /* no database: kept until the app is closed */ });
+}
+async function restoreChosen() {
+  const kept = await store.draft().catch(() => null);
+  if (!kept) return;
+  if (kept.photo && !state.photo) setPhoto(kept.photo, kept.extraPhotos);
+  state.files = [...kept.files, ...state.files];
+  state.url ||= kept.url;
+  state.fromShare ||= kept.fromShare;
+  showFiles();
 }
 
 function updateSendButton() {
-  el.send.disabled = !el.text.value.trim() && !state.photo && !state.files.length;
+  el.send.disabled = !el.text.value.trim() && !(ingest && (state.photo || state.files.length));
 }
 
 // ---------- sending ----------
 
 async function flushOnce() {
   const before = await store.all();
-  if (!before.length) { await showQueued(); return; }
+  if (!before.length) { await noteWaiting(); return; }
   if (!settings.token) {
     setStatus('Saved on this phone. Add your GitHub token in Settings to send it.', 'error');
-    await showQueued();
+    await noteWaiting();
     openSettings();
     return;
   }
@@ -111,22 +251,21 @@ async function flushOnce() {
     const r = await flush(store, upload, { ...settings, folder: 'inbox' });
     const left = new Set((await store.all()).map((i) => i.id));
     const sentKinds = new Set(before.filter((i) => !left.has(i.id)).map((i) => i.kind ?? 'capture'));
+    markSent(r.uploaded);
     askTab.uploaded(r.uploaded);
+    drawTalk();
     if (r.authError) {
       setStatus('Token rejected – open Settings', 'error');
       openSettings();
     } else if (r.left > 0) {
       setStatus('Saved on this phone. It will send when you are online.');
-    } else if (r.sent > 0 && activeTab === 'ask' && sentKinds.has('ask')) {
-      setStatus(ASK_COPY.sent, 'ok');
     } else if (r.sent > 0) {
-      const schedule = sentKinds.has('schedule') && (activeTab === 'schedule' || !sentKinds.has('capture'));
-      // A capture that had waited on the phone went too: the queued count goes, so say none is left.
+      // Something that had waited on the phone went too: say that none is left.
       const cleared = before.some((i) => waiting.has(i.id));
-      setStatus(schedule ? COPY.sent : cleared ? 'Everything is in the vault.' : '✓ in inbox', 'ok');
+      setStatus(sentKinds.has('schedule') ? COPY.sent : sentKinds.has('ask') ? ASK_COPY.sent : cleared ? 'Everything is in the vault.' : '✓ in inbox', 'ok');
     }
   } finally {
-    await showQueued();
+    await noteWaiting();
   }
 }
 
@@ -156,7 +295,7 @@ function fileToBase64(file) {
 
 // Several photos and files become several captures: photos first, then files. The first
 // carries the text, url and hint; the others are a second apart so each gets its own file name.
-async function send() {
+async function capture() {
   el.send.disabled = true;
   try {
     const photoUse = document.querySelector('input[name="photo-use"]:checked')?.value;
@@ -174,22 +313,61 @@ async function send() {
     for (let i = 0; i < items.length; i++) {
       const first = i === 0;
       const { photo, file, jpg, attachment } = items[i];
-      await enqueue(store, {
+      const text = first ? el.text.value.trim() : '';
+      const item = await enqueue(store, {
         date: new Date(date.getTime() + i * 1000),
         source: first ? sourceOf() : file ? 'file' : 'share',
-        text: first ? el.text.value.trim() : '',
+        text,
         url: first ? state.url || undefined : undefined,
         hint: first ? el.hint.value.trim() || undefined : undefined,
         fileName: file?.name,
         photoUse: photo ? photoUse : undefined,
       }, jpg, undefined, attachment);
+      remember(CAPTURES, item, text || file?.name || (photo ? 'Photo' : state.url));
     }
     resetForm();
+    drawTalk();
+    talk.toEnd();
     setStatus('Sending…');
     await sendQueued();
   } catch (err) {
     setStatus(`Could not save the capture: ${err.message}`, 'error');
     updateSendButton();
+  }
+}
+
+/** Words he sent somewhere else, as a capture too. */
+async function keepThought(text) {
+  const item = await enqueue(store, { date: new Date(), source: 'text', text });
+  remember(CAPTURES, item, text);
+  mine = item;
+  setStatus('Sending…');
+  await sendQueued();
+}
+
+/** One message to the planner ('schedule'), to his notes ('ask') or into the vault ('ingest'). */
+async function deliver(text, kind) {
+  if (kind === 'ingest') await keepThought(text);
+  else mine = kind === 'ask' ? await askTab.ask(text) : await scheduleTab.request(text);
+  drawTalk();
+  talk.toEnd();
+}
+
+async function send() {
+  if (ingest) { await capture(); return; }
+  const text = el.text.value.trim();
+  if (!text) return;
+  const kind = intent ?? routeOf(text);
+  // Only the words went: a photo or a file he had chosen for the vault stays.
+  el.text.value = '';
+  intent = null;
+  changed();
+  try {
+    await deliver(text, kind);
+    unpark();
+  } catch (err) {
+    if (!el.text.value) { el.text.value = text; changed(); }
+    setStatus(`Could not save the message: ${err.message}`, 'error');
   }
 }
 
@@ -200,11 +378,14 @@ function resetForm() {
   clearFiles();
   state.fromShare = false;
   state.url = '';
-  updateSendButton();
+  intent = null;
+  keepChosen();
+  changed();
+  unpark();
 }
 
 el.send.addEventListener('click', send);
-el.text.addEventListener('input', updateSendButton);
+for (const box of [el.text, el.hint]) box.addEventListener('input', changed);
 
 // ---------- photo ----------
 
@@ -218,8 +399,9 @@ function setPhoto(blob, extras = []) {
   el.photoMore.hidden = extras.length === 0;
   el.photoMore.textContent = `+${extras.length} more photo${extras.length === 1 ? '' : 's'}`;
   el.removePhoto.textContent = extras.length ? 'Remove photos' : 'Remove photo';
-  el.photoPanel.hidden = false;
-  updateSendButton();
+  el.photoPanel.hidden = !ingest;
+  keepChosen();
+  changed();
 }
 
 function clearPhoto() {
@@ -231,7 +413,8 @@ function clearPhoto() {
   el.photo.value = '';
   for (const r of photoUses()) r.checked = false;
   el.photoPanel.hidden = true;
-  updateSendButton();
+  keepChosen();
+  changed();
 }
 
 el.photo.addEventListener('change', () => {
@@ -252,8 +435,9 @@ function showFiles() {
     li.append(f.name, size);
     return li;
   }));
-  el.filePanel.hidden = state.files.length === 0;
-  updateSendButton();
+  el.filePanel.hidden = !ingest || state.files.length === 0;
+  keepChosen();
+  changed();
 }
 
 function clearFiles() {
@@ -277,59 +461,63 @@ el.file.addEventListener('change', () => {
 });
 el.removeFiles.addEventListener('click', clearFiles);
 
-// ---------- today's date, above the Ingest prompt ----------
+// ---------- the day, the chat and the colours ----------
 
-const dateParts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Tallinn', weekday: 'long', day: 'numeric', month: 'long' });
-function showToday() {
-  const p = Object.fromEntries(dateParts.formatToParts(new Date()).map(({ type, value }) => [type, value]));
-  $('today').textContent = `${p.weekday}, ${p.day} ${p.month}`; // "Saturday, 28 November"
-}
-showToday();
-// The app stays open for days on a phone: refresh the date when it comes back to the screen.
-document.addEventListener('visibilitychange', () => { if (!document.hidden) showToday(); });
-
-// ---------- tabs ----------
-
+const app = $('app');
 const scheduleTab = createScheduleTab({
-  root: $('tab-schedule'),
   getSettings: () => settings,
   fetchFn: (u, i) => fetch(u, i),
-  setStatus: (text, kind) => setStatus(text, kind, 'schedule'),
-  enqueueRequest: (text, onQueued) => enqueueRequest(text, 'schedule', onQueued),
+  setStatus, dropUndo, enqueueRequest, onRequests,
+  onDraw: () => drawBox(),
 });
 
-// A Schedule request, from the Schedule tab or from the Review list's decisions (Ask tab).
-async function enqueueRequest(text, tab, onQueued) {
-  await enqueue(store, { date: new Date(), source: 'schedule', text }, undefined, { folder: 'schedule/inbox', kind: 'schedule' });
+// A request for the planner, from the chat, from a button in the day, or from the notes to check.
+async function enqueueRequest(text, onQueued) {
+  const item = await enqueue(store, { date: new Date(), source: 'schedule', text }, undefined, { folder: 'schedule/inbox', kind: 'schedule' });
   onQueued?.(); // stored on the phone now: sent later even if the app closes
-  setStatus('Sending…', '', tab);
+  remember(OUTBOX, item, text);
+  drawTalk();
+  setStatus('Sending…');
   await sendQueued();
+  return readList(OUTBOX).find((o) => o.id === item.id) ?? item; // sending may have changed its name
 }
 
 const askTab = createAskTab({
-  root: $('tab-ask'),
-  sheet: $('answer-sheet'),
+  root: $('chat'),
   getSettings: () => settings,
   fetchFn: (u, i) => fetch(u, i),
-  setStatus: (text, kind) => setStatus(text, kind, 'ask'),
+  setStatus,
   async enqueueQuestion(text) {
     const item = await enqueue(store, { date: new Date(), source: 'ask', text }, undefined, { folder: 'inbox', kind: 'ask' });
-    setStatus('Sending…', '', 'ask');
+    setStatus('Sending…');
     return item;
   },
   sendQueued: () => sendQueued(),
-  enqueueRequest: (text) => enqueueRequest(text, 'ask'),
+  enqueueRequest: (text) => scheduleTab.request(text),
+  onChange: () => drawTalk(),
 });
 
-const tabs = createTabs({
-  initial: ['ingest', 'schedule', 'ask'].includes(params.get('tab')) ? params.get('tab') : rememberedTab(),
-  onChange(name) {
-    activeTab = name;
-    if (name === 'schedule') return scheduleTab.show();
-    if (name === 'ask') return askTab.show();
-    return undefined;
+const shell = createShell({
+  app, view: scheduleTab,
+  onSheet(name) {
+    if (name === 'chat') { drawTalk(); talk.toEnd(); return; }
+    // Closed with nothing in it: next time the chat starts plain again.
+    if (!el.text.value.trim() && !el.hint.value.trim() && !chosen()) { intent = null; if (ingest) setIngest(false); unpark(); }
+    drawBox();
   },
 });
+scheduleTab.sync = shell.sync;
+
+el.box.addEventListener('click', () => {
+  const asked = el.box.dataset.calls === 'true';
+  shell.show('chat');
+  // Straight away, inside the tap: only then does a phone bring up its keyboard. When a question
+  // or an answer waits, that is what he came to read.
+  if (!asked) el.text.focus({ preventScroll: true });
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden) drawTalk(); });
+
+createLook($('looks'));
 
 // ---------- shared from another app (filled in by sw.js) ----------
 
@@ -340,16 +528,20 @@ async function takeShared() {
   const shared = await readSharedOnce();
   if (!shared) return;
   const parts = [shared.title, shared.text].filter((s) => s && s.trim() && s.trim() !== shared.url);
-  el.text.value = parts.join('\n');
-  state.url = shared.url || '';
-  if (!state.url) {
-    const found = (shared.text || '').match(/https?:\/\/\S+/);
-    if (found) state.url = found[0];
-  }
+  const url = shared.url || (shared.text || '').match(/https?:\/\/\S+/)?.[0] || '';
+  // A capture names one address; one from an earlier share, not sent yet, stays that one.
+  if (state.url && url && url !== state.url && !parts.join().includes(url)) parts.push(url);
+  // Below a draft for the vault he had not sent yet, never over it, nor over its photos.
+  park('ingest');
+  el.text.value = appendText(el.text.value, parts.join('\n'));
+  state.url ||= url;
   state.fromShare = true;
+  setIngest(true);
   const images = shared.images ?? (shared.image ? [shared.image] : []); // old worker stored one `image`
-  if (images.length) setPhoto(images[0], images.slice(1));
-  updateSendButton();
+  const photos = [...(state.photo ? [state.photo, ...state.extraPhotos] : []), ...images];
+  if (images.length) setPhoto(photos[0], photos.slice(1));
+  else keepChosen();
+  shell.show('chat');
   setStatus(images.length ? 'Shared item ready. Pick what the photo is for, then send.' : 'Shared item ready. Add a note if you like, then send.');
 }
 
@@ -376,27 +568,22 @@ function readSharedOnce() {
 
 // ---------- text from a link ----------
 
-const boxes = { ingest: el.text, schedule: $('schedule-text'), ask: $('ask-text') };
-
-// Puts the text below any draft in the open tab's box; never sends it. The input event lets
-// each tab enable its own Send button, as if the text had been typed.
-function fillFromLink(text) {
-  const box = boxes[tabs.current] ?? el.text;
-  box.value = appendText(box.value, text);
-  box.dispatchEvent(new Event('input', { bubbles: true }));
+// Opens the chat with the text below any draft; never sends it. `tab`: where the link wants it to go.
+function openFromLink(tab, text) {
+  if (tab) park(tab);
+  if (text) el.text.value = appendText(el.text.value, text);
+  intent = ['ask', 'schedule'].includes(tab) ? tab : null;
+  setIngest(tab === 'ingest' || (!tab && ingest));
+  shell.show('chat');
 }
-
-// Says the text was cut, unless the line already shows an error, which matters more.
-function reportCut() {
-  if (!statusLines[tabs.current].classList.contains('error')) setStatus('Text cut to 2,000 characters.', '', tabs.current);
-}
+const reportCut = () => setStatus('Text cut to 2,000 characters.');
 
 // An app that is already open is not reloaded when a link changes only the fragment (#text=).
 window.addEventListener('hashchange', () => {
   const found = linkText('', location.hash);
   history.replaceState(null, '', location.pathname + location.search);
   if (!found) return;
-  fillFromLink(found.text);
+  openFromLink(intent ?? (ingest ? 'ingest' : null), found.text);
   if (found.cut) reportCut();
 });
 
@@ -411,21 +598,29 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').catch(() => { /* app still works online */ });
 }
 
+// The app always opens on the day, from its icon too: anything else lies on top of it.
 (async () => {
-  if (params.has('tab') || params.has('focus') || params.has('view') || params.has('text') || location.hash) {
-    // Also drops the #text= fragment: a reload must not jump again or add the text again.
-    history.replaceState(null, '', location.pathname);
-  }
-  if (fromLink) fillFromLink(fromLink.text);
+  // Also drops the #text= fragment: a reload must not jump again or add the text again.
+  history.replaceState(null, '', location.pathname);
+  restoreDraft();
+  unpark();
+  const restored = restoreChosen().then(() => { if (chosen() && !ingest && !el.text.value.trim()) setIngest(true); });
+  drawTalk();
+  const tab = params.get('tab');
+  const focus = params.get('focus') === '1';
+  if (fromLink || tab === 'ingest' || tab === 'ask' || (tab === 'schedule' && focus)) openFromLink(tab, fromLink?.text);
   // ?focus=1 (home-screen shortcut): the cursor is in the box, ready for Wispr Flow.
-  if (params.get('focus') === '1') (boxes[tabs.current] ?? el.text).focus();
-  await tabs.ready;
-  await takeShared();
+  if (focus) el.text.focus();
+  await Promise.all([scheduleTab.show(), askTab.load().then(() => { read.answers = true; drawTalk(); }), restored.then(takeShared)]);
   updateSendButton();
-  // Whatever is in the queue now was left from an earlier visit: it has been waiting.
-  await showQueued();
+  // Whatever is in the queue now was left from an earlier visit: it has been waiting. What is not in
+  // it any more did go out, even if the app was closed before it could write that down.
+  const unsent = [...readList(CAPTURES), ...readList(OUTBOX), ...askTab.list().map((q) => ({ ...q, kind: 'ask' }))].filter((m) => !m.sent);
+  await noteWaiting();
+  const gone = unsent.filter((m) => !waiting.has(m.id));
+  if (gone.length) { markSent(gone); askTab.uploaded(gone); drawTalk(); }
   if (!settings.token && !el.settings.open) openSettings();
   else await sendQueued();
-  // Last, so the tab's loading and sending messages do not replace this one.
+  // Last, so the loading and sending messages do not replace this one.
   if (fromLink?.cut) reportCut();
 })();
