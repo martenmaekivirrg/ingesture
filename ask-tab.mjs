@@ -14,6 +14,7 @@ export const ASK_COPY = {
   waiting: 'waiting',
   unsent: 'not sent yet',
   late: 'no answer yet',
+  empty: 'Answers come from your notes only, a few minutes after you ask. Try: “What did Maltz say about self-image?”',
   sources: 'From your notes:',
   noSources: 'none',
   kinds: { broken: 'Broken link', review: 'Review', orphan: 'Orphan' },
@@ -75,9 +76,10 @@ export function createAskTab({ root, sheet, getSettings, fetchFn, setStatus, enq
   const q = (sel) => root.querySelector(sel);
   const el = {
     text: q('#ask-text'), send: q('#ask-send'),
-    box: q('#questions'), list: q('#question-list'),
+    box: q('#questions'), list: q('#question-list'), empty: q('#ask-empty'),
     review: q('#review'), reviewHeading: q('#review-heading'), reviewList: q('#review-list'), reviewSend: q('#review-send'),
   };
+  el.empty.textContent = ASK_COPY.empty;
   const sh = {
     title: sheet.querySelector('#answer-sheet-title'), time: sheet.querySelector('.sheet-time'),
     body: sheet.querySelector('.sheet-body'), close: sheet.querySelector('.sheet-close'),
@@ -109,6 +111,7 @@ export function createAskTab({ root, sheet, getSettings, fetchFn, setStatus, enq
       return li;
     }));
     el.box.hidden = !list.length;
+    el.empty.hidden = !!list.length;
   }
 
   function update(id, change) {

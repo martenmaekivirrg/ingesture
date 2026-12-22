@@ -136,16 +136,28 @@ test('a move that would pass midnight is refused', async ({ page }) => {
   await open(page);
   await move(page, 'Essay writing', '23:30');
   await expect(page.locator('#move-error')).toHaveText('That does not fit before midnight.');
+  // Brick means "wrong" (DESIGN.md, the One Meaning Rule); magenta would read as "still waiting".
+  const colors = await page.evaluate(() => {
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--alert)';
+    document.body.append(probe);
+    const alert = getComputedStyle(probe).color;
+    probe.remove();
+    return { error: getComputedStyle(document.querySelector('#move-error')).color, alert };
+  });
+  expect(colors.error).toBe(colors.alert);
   await expect(page.locator('#block-sheet')).toBeVisible();
   await page.clock.runFor(120000);
   expect(requestsIn(puts)).toEqual([]);
 });
 
-test('an ended block cannot be moved', async ({ page }) => {
+test('an ended block shows its move form only after Do it later', async ({ page }) => {
   await mockRepo(page, { [DAY]: FILE });
   await open(page);
   await page.getByRole('button', { name: 'Open Breakfast' }).click();
   await expect(page.locator('#move-form')).toBeHidden();
+  await page.locator('#block-sheet').getByRole('button', { name: 'Do it later' }).click();
+  await expect(page.locator('#move-form')).toBeVisible();
 });
 
 test('putting the app away sends at once', async ({ page }) => {

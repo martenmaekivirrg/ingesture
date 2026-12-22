@@ -328,7 +328,23 @@ body {
 
 .day-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-bottom: 0.5rem; }
 .day-empty { margin: 1.5rem 0 0; color: var(--ink-soft); font-size: 1.05rem; max-width: 22rem; }
-.day-notes { margin: 1.5rem 0 0; color: var(--ink-soft); font-size: 0.9rem; line-height: 1.55; white-space: pre-line; }
+.day-notes { margin: 1.5rem 0 0; color: var(--ink-soft); font-size: 0.9rem; line-height: 1.55; }
+.day-notes p { margin: 0; }
+.day-notes p + p { margin-top: 0.75rem; }
+/* A question in the notes waits for his answer: it reads as text, not as a footnote. */
+.day-questions { color: var(--ink); font-size: 1rem; }
+.day-questions .goals-heading { margin: 0 0 0.25rem; }
+.day-questions[hidden], .day-more[hidden] { display: none; }
+/* One closed line for what is not in the day any more: moved, not placed, the last change, the notes. */
+.day-more > summary { font-variant-numeric: lining-nums tabular-nums; }
+.day-more .goals-heading { margin-top: 1rem; padding-left: 0.25rem; }
+.day-more .goals-heading[hidden], .day-more .day-notes[hidden] { display: none; }
+.day-more .day-notes { margin: 0.25rem 0 0; padding-left: 0.25rem; }
+.aside .item > .tick { min-width: 2.25rem; }
+.aside-why { grid-column: 1 / -1; margin: -0.5rem 0 0.6rem; padding-left: 2.25rem; color: var(--ink-soft); font-size: 0.9rem; line-height: 1.45; overflow-wrap: anywhere; font-variant-numeric: lining-nums tabular-nums; }
+.item.within { display: block; }
+.aside .item.within .what { padding-left: 2.25rem; }
+.day-changes ul { list-style: none; margin: 0.25rem 0 0; padding: 0 0.25rem; color: var(--ink-soft); font-size: 0.9rem; line-height: 1.55; overflow-wrap: anywhere; }
 /* End of the day: energy 1–5 and one sentence, saved into the day file's ## Evening. */
 .evening { margin: 1.5rem 0 0; }
 .evening[hidden] { display: none; }
@@ -352,7 +368,7 @@ body {
 /* His calendar's events have nothing to tick: a solid bar sits on the thread where a block has its ring. */
 .item.event { grid-template-columns: auto 1fr; column-gap: 0.75rem; }
 .item.event .mark { position: relative; align-self: stretch; width: 0.5rem; margin: 0.55rem 0.5rem; border-radius: 0.25rem; background: var(--ink-soft); }
-.item.event .what { display: flex; align-items: flex-start; gap: 0.75rem; min-width: 0; padding: 0.8rem 0 0.65rem; font-size: 1.05rem; line-height: 1.45; }
+.item.event .what, .item.within .what { display: flex; align-items: flex-start; gap: 0.75rem; min-width: 0; padding: 0.8rem 0 0.65rem; font-size: 1.05rem; line-height: 1.45; }
 
 /* One row: ring · time · title · skip. A thin thread joins the rings down the day. */
 .item { position: relative; display: grid; grid-template-columns: 1fr auto; align-items: start; }
@@ -408,6 +424,15 @@ body {
 }
 .skip[aria-pressed="true"] { color: var(--ink); background: var(--paper-raised); }
 .skip:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 1px; }
+
+/* An ended block was unticked: later, or skipped? */
+.choice { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0 0 0.75rem; }
+.quiet-pill {
+  min-height: 2.75rem; padding: 0 1rem; border: 1px solid var(--rule); border-radius: 999px;
+  background: none; color: var(--ink); font: inherit; font-size: 0.95rem; cursor: pointer;
+}
+.quiet-pill[aria-expanded="true"] { border-color: var(--ink); }
+.quiet-pill:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 2px; }
 
 .reason {
   grid-column: 1 / -1; margin: -0.2rem 0 0.6rem 2.25rem; width: calc(100% - 2.25rem); min-height: 2.75rem;
@@ -491,18 +516,26 @@ body {
 .sheet-kind, .sheet-state { grid-column: 1 / -1; margin: 0.3rem 0 0; font-size: 0.9rem; color: var(--ink-soft); }
 .sheet-kind[hidden], .sheet-time[hidden] { display: none; }
 .sheet-state[data-state="done"] { color: var(--moss); }
-/* Move: a new start time; the block keeps its length. */
-.sheet-move { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; margin-top: 0.9rem; }
+.sheet-actions { flex: none; display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.9rem; }
+.sheet-actions[hidden], .quiet-pill[hidden] { display: none; }
+/* Move and Do it later: a day and a start time; the block keeps its length. */
+.sheet-move { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: end; gap: 0.25rem 0.6rem; margin-top: 0.9rem; }
 .sheet-move[hidden] { display: none; }
-.sheet-move label { color: var(--ink-soft); font-size: 0.9rem; }
-.sheet-move input {
-  min-height: 2.75rem; padding: 0.4rem 0.65rem; border: 1px solid var(--rule); border-radius: 0.6rem;
+.sheet-move label { grid-row: 1; white-space: nowrap; color: var(--ink-soft); font-size: 0.9rem; }
+.sheet-move input, .sheet-move select {
+  grid-row: 2; width: 100%; min-width: 0; min-height: 2.75rem; padding: 0.4rem 0.5rem; border: 1px solid var(--rule); border-radius: 0.6rem;
   background: var(--paper-raised); color: var(--ink); font: inherit; font-size: 1rem;
 }
-.sheet-move input:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 1px; }
-.sheet-move .send { min-width: 5rem; height: 2.75rem; margin-left: auto; }
-.sheet-move-error { flex-basis: 100%; margin: 0; color: var(--accent); font-size: 0.85rem; }
-.sheet-move-error:empty { display: none; }
+.sheet-move input:focus-visible, .sheet-move select:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 1px; }
+.sheet-move input[aria-invalid="true"] { border-color: var(--alert); }
+.sheet-move .send { grid-row: 2; min-width: 4.5rem; height: 2.75rem; padding: 0 0.9rem; }
+/* Too narrow for "Tomorrow" and a time beside the button. */
+@media (max-width: 400px) {
+  .sheet-move { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sheet-move .send { grid-row: 3; grid-column: 1 / -1; margin-top: 0.35rem; }
+}
+.sheet-move-error, .sheet-error { grid-column: 1 / -1; flex-basis: 100%; margin: 0; color: var(--alert); font-size: 0.85rem; }
+.sheet-move-error:empty, .sheet-error:empty { display: none; }
 .item[data-moved="true"] .time { text-decoration: underline dotted; text-underline-offset: 0.25em; }
 .sheet-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin-top: 1rem; }
 .sheet-body:empty { display: none; }
@@ -517,6 +550,26 @@ body {
 .exercise-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.75rem; }
 .exercise-head h3 { margin: 0; font-size: 1.1rem; font-weight: 650; letter-spacing: -0.005em; }
 .scheme { margin: 0; color: var(--ink-soft); font-size: 0.85rem; }
+/* Today's session: the ⋯ sits at the header's end; its menu opens as a row under the header. */
+.exercise-options { margin: -0.6rem -0.6rem -0.6rem auto; align-self: center; font-size: 1.25rem; color: var(--ink-soft); }
+.exercise-options[aria-expanded="true"] { color: var(--ink); }
+.exercise-menu { display: flex; flex-wrap: wrap; gap: 0 1.25rem; margin: 0.25rem 0 0.15rem; }
+.exercise-menu[hidden] { display: none; }
+.exercise-menu .text-btn { min-height: 2.75rem; }
+.exercise-menu .text-btn:disabled { opacity: 0.45; cursor: default; text-decoration: none; }
+.exercise[data-skipped="true"] { padding: 0.35rem 0; }
+.text-btn.skipped { min-height: 2.75rem; text-decoration: none; }
+.add-exercise-block { padding: 0.6rem 0 0.25rem; border-top: 1px solid var(--rule); }
+.add-exercise-open { min-height: 2.75rem; }
+.add-exercise { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin-top: 0.25rem; }
+.add-exercise[hidden] { display: none; }
+.add-name {
+  flex: 1 1 10rem; min-width: 0; height: 2.75rem; padding: 0 0.9rem; border: 1px solid var(--rule); border-radius: 999px;
+  background: var(--paper-raised); color: var(--ink); font: inherit; font-size: 1rem;
+}
+/* Inside the box: the scrolling sheet body would cut an outer ring at its left edge. */
+.add-name:focus-visible { outline: 2px solid var(--cobalt); outline-offset: -2px; }
+.add-go { min-width: 4.5rem; height: 2.75rem; }
 .sets { list-style: none; margin: 0.35rem 0 0; padding: 0; }
 .set {
   display: grid; grid-template-columns: 1.25rem 4.75rem 1fr auto; align-items: center; gap: 0.5rem;
@@ -549,7 +602,7 @@ body {
 .set-done:focus-visible { outline: 2px solid var(--cobalt); outline-offset: -2px; border-radius: 50%; }
 .set:has(.set-done[aria-pressed="true"]) .lift input { border-bottom-color: color-mix(in srgb, var(--moss) 55%, var(--rule)); }
 .add-set { margin: 0.15rem 0 0 1.75rem; min-height: 2.5rem; }
-.sheet-foot { display: flex; align-items: center; justify-content: flex-end; gap: 1rem; }
+.sheet-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.5rem 1rem; }
 .logged { margin: 0 auto 0 0; color: var(--moss); font-size: 0.95rem; }
 .finish { min-height: 3rem; padding: 0 1.4rem; }
 

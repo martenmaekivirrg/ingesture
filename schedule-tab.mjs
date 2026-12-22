@@ -6,7 +6,8 @@ import { getFile, putFile, listDir } from './lib/github.mjs';
 import { utf8ToBase64 } from './lib/capture.mjs';
 import { parseDay, applyTicks, todayTallinn, addDays, dayPath, effectiveState, setEvening, cleanNote, timeline } from './lib/schedule.mjs';
 import { STEM_RE, parseLog, requestBody, recentRequests, requestSummary, requestCheckMs } from './lib/requests.mjs';
-import { shiftBlock, changeRequest } from './lib/changes.mjs';
+import { shiftBlock, changeRequest, stillWanted, freeStart } from './lib/changes.mjs';
+import { splitNotes, summaryText } from './lib/daysummary.mjs';
 import { isoWeek, weekDays, weekPlanPath, parseWeekPlan, daySource } from './lib/week.mjs';
 import { createLearned } from './learned.mjs';
 import { createBlockSheet } from './block-sheet.mjs';
@@ -18,7 +19,7 @@ const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 export const COPY = {
-  empty: 'No schedule yet — it is made at 06:30.',
+  empty: 'Nothing planned. The routine plans at 06:30, or type below and it plans now.',
   sent: '✓ sent — the schedule updates in a few minutes',
   saved: '✓ saved',
   offline: 'Offline — your changes are kept on this phone and saved when you are back online.',
@@ -165,7 +166,12 @@ const SEEN_KEY = 'ingesture.requestsSeen'; // answered requests already shown on
 const CHANGES_KEY = 'ingesture.changes';
 const SENDING_KEY = 'ingesture.changes.sending'; // taken to be sent, until the request is queued
 const SEND_CHANGES_MS = 60000; // after the last tap, so several corrections make one request
-const movesKey = (d) => `ingesture.moves.${d}`; // blocks moved here, until the routine rewrites the day
+// Blocks moved here, until the routine rewrites the day: { start, end, rev } within the day,
+// { to, at, rev } to another day.
+const movesKey = (d) => `ingesture.moves.${d}`;
+const MOVE_DAYS = 14; // how far ahead "Do it later" offers a day
+// What is not in the day any more, and what he did not skip either (lib/schedule.mjs).
+const isAside = (state) => state === 'moved' || state === 'unplaced';
 const INBOX_REQUEST = new RegExp(`^(${STEM_RE.source})\\.md$`);
 
 /** HH:MM now in Europe/Tallinn. */
@@ -184,7 +190,10 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
   const el = {
     prev: q('#day-prev'), next: q('#day-next'), label: q('#day-label'),
     empty: q('#day-empty'), items: q('#schedule-items'), goals: q('#goal-items'),
-    goalsHeading: q('#goals-heading'), notes: q('#day-notes'),
+    goalsHeading: q('#goals-heading'), notes: q('#day-notes'), notesHeading: q('#day-notes-heading'),
+    questions: q('#day-questions'), more: q('#day-more'), changes: q('#day-changes'),
+    moved: q('#aside-moved'), movedHeading: q('#aside-moved-heading'),
+    unplaced: q('#aside-unplaced'), unplacedHeading: q('#aside-unplaced-heading'),
     text: q('#schedule-text'), send: q('#schedule-send'),
     reqBox: q('#request-status'), reqList: q('#request-list'), reqToggle: q('#requests-toggle'), replan: q('#replan'),
     evening: q('#evening'), eveningHeading: q('#evening-heading'), eveningNote: q('#evening-note'),
@@ -236,6 +245,15 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
   const ticksKey = (d) => `ingesture.ticks.${d}`;
   const loadTicks = (d) => readJson(ticksKey(d)) ?? {};
   const storeTicks = (d, t) => writeJson(ticksKey(d), Object.keys(t).length ? t : null);
+  // Ended blocks unticked and not answered yet (later, or skipped?): { id: its end }. Kept on the
+  // phone, so closing the app does not turn them back into done; a block planned anew is not asked about.
+  const askingKey = (d) => `ingesture.asking.${d}`;
+  const loadAsking = (d) => readJson(askingKey(d)) ?? {};
+  function setAsking(id, end) {
+    const asking = loadAsking(day);
+    if (end === undefined) delete asking[id]; else asking[id] = end;
+    writeJson(askingKey(day), Object.keys(asking).length ? asking : null);
+  }
   // The evening line not saved yet: { energy, note } (note as typed; cleaned when written).
   const eveningKey = (d) => `ingesture.evening.${d}`;
   const loadEvening = (d) => readJson(eveningKey(d));
@@ -265,9 +283,11 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
     el.weekDays.hidden = !inWeek;
     el.items.replaceChildren();
     el.goals.replaceChildren();
+    el.moved.replaceChildren();
+    el.unplaced.replaceChildren();
     if (inGoals) {
       el.label.textContent = 'Goals';
-      for (const e of [el.weekFocus, el.empty, el.notes, el.evening, el.draft]) e.hidden = true;
+      for (const e of [el.weekFocus, el.empty, el.questions, el.more, el.evening, el.draft]) e.hidden = true;
       const t = loaded.get(day);
       drawGoals((t != null ? parseDay(t).items : []).filter((i) => i.section === 'goals'), loadTicks(day), today, now);
       el.goalsHeading.hidden = !el.goals.children.length;
@@ -276,7 +296,7 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
     }
     if (inWeek) {
       el.label.textContent = weekLabel(week);
-      for (const e of [el.empty, el.notes, el.evening, el.draft]) e.hidden = true;
+      for (const e of [el.empty, el.questions, el.more, el.evening, el.draft]) e.hidden = true;
       drawWeek(today, now);
       return;
     }
@@ -287,30 +307,134 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
     if (draft) {
       // A draft from the week plan: read only, nothing here can be ticked or saved.
       for (const item of draft) el.items.append(row(item, undefined, today, now, { draft: true }));
-      for (const e of [el.empty, el.notes, el.evening]) e.hidden = true;
+      for (const e of [el.empty, el.questions, el.more, el.evening]) e.hidden = true;
       return;
     }
     const text = loaded.get(day);
     const parsed = text != null ? parseDay(text) : null;
     const ticks = loadTicks(day);
-    const items = parsed?.items ?? [];
-    for (const { item, event } of timeline(items.filter((i) => i.section !== 'goals'), parsed?.events ?? [])) {
-      el.items.append(event ? eventRow(event) : row(item, ticks[item.id], today, now));
+    const blocks = (parsed?.items ?? []).filter((i) => i.section !== 'goals');
+    for (const { item, event } of timeline(placed(day, blocks, ticks), parsed?.events ?? [])) {
+      el.items.append(event ? eventRow(event) : row(item.block, ticks[item.block.id], today, now));
     }
     el.empty.hidden = text !== null; // undefined (not loaded yet) shows nothing
-    el.notes.textContent = parsed?.notes ?? '';
-    el.notes.hidden = !parsed?.notes;
+    drawMore(parsed, blocks, ticks, today, now);
     drawEvening(parsed, today, now);
+  }
+
+  // The mark that counts now: a move to another day not planned yet, a tap not saved yet, the file.
+  function markNow(d, item, tick) {
+    const move = pendingMove(d, item);
+    if (move?.to) return 'moved';
+    if (tick) return tick.state;
+    return move && isAside(item.state) ? 'open' : item.state;
+  }
+
+  // What the day itself shows, as { block, start, end }; a block moved here stands at its new time.
+  function placed(d, blocks, ticks) {
+    const list = blocks.filter((i) => !isAside(markNow(d, i, ticks[i.id])))
+      .map((block) => { const m = pendingMove(d, block); return { block, start: m?.start ?? block.start, end: m?.end ?? block.end, moved: !!m }; });
+    return list.some((i) => i.moved) ? list.sort((a, b) => (a.start ?? '').localeCompare(b.start ?? '')) : list;
+  }
+
+  /** `2026-12-23` → `Wed 23.12`, or `Today` / `Tomorrow`. */
+  function dayName(d, today) {
+    if (d === today) return 'Today';
+    return d === addDays(today, 1) ? 'Tomorrow' : shortDay(d);
+  }
+
+  const dayInText = (d, today) => dayName(d, today).replace(/^To(?=day|morrow)/, 'to');
+
+  // Where a moved activity went, or why it is not in the day.
+  function whereText(item, today) {
+    const move = pendingMove(day, item);
+    if (move?.to) return `to ${dayInText(move.to, today)}${move.at ? ` ${move.at}` : ''}`;
+    return [item.to && `to ${dayInText(item.to, today)}`, item.why].filter(Boolean).join(' · ');
+  }
+
+  // Under the day: a question that waits for his answer, then one closed line for what moved, what
+  // was not placed, the last change and the notes.
+  function drawMore(parsed, blocks, ticks, today, now) {
+    const { questions, rest } = splitNotes(parsed?.notes ?? '', { past: day < today });
+    const paragraphs = (lines) => lines.map((text) => { const p = document.createElement('p'); p.textContent = text; return p; });
+    const waiting = document.createElement('h3');
+    waiting.className = 'goals-heading';
+    waiting.textContent = 'Needs your answer';
+    el.questions.replaceChildren(waiting, ...paragraphs(questions));
+    el.questions.hidden = !questions.length;
+
+    const aside = (state) => blocks.filter((i) => markNow(day, i, ticks[i.id]) === state);
+    const away = aside('moved');
+    const unplaced = aside('unplaced');
+    // Still in the day, at another time than it was planned for.
+    const within = blocks.filter((i) => i.was && i.was !== i.start && !pendingMove(day, i) && ['open', 'done'].includes(markNow(day, i, ticks[i.id])));
+    // Settled by the routine: nothing to tick or open here.
+    const plainRow = (item, time, why) => {
+      const li = document.createElement('li');
+      li.className = 'item within';
+      const what = part('what', '');
+      if (time) what.append(part('time', time), ' ');
+      what.append(part('title', splitItem(item).title));
+      li.append(what, whyLine(why));
+      return li;
+    };
+    const asideRow = (item) => {
+      const why = [item.start && `Was ${item.start}`, whereText(item, today)].filter(Boolean).join(' · ');
+      if (item.state === 'moved' && markNow(day, item, ticks[item.id]) === 'moved' && !pendingMove(day, item)) {
+        const li = plainRow(item, '', why);
+        li.dataset.id = item.id;
+        return li;
+      }
+      const li = row(item, ticks[item.id], today, now);
+      if (why) li.append(whyLine(why));
+      return li;
+    };
+    el.moved.append(...within.map((item) => plainRow(item, splitItem(item).time, `From ${item.was}`)), ...away.map(asideRow));
+    el.unplaced.append(...unplaced.map(asideRow));
+    el.movedHeading.hidden = !el.moved.children.length;
+    el.unplacedHeading.hidden = !unplaced.length;
+
+    const receipt = drawReceipt(parsed?.receipt);
+    el.notes.replaceChildren(...paragraphs(rest.split('\n').filter((l) => l.trim())));
+    el.notes.hidden = !rest;
+    el.notesHeading.hidden = !rest;
+    const summary = summaryText({ moved: within.length + away.length, unplaced: unplaced.length, notes: !!rest, receipt });
+    el.more.querySelector('summary').textContent = summary;
+    el.more.hidden = !summary;
+  }
+
+  function whyLine(text) {
+    const p = document.createElement('p');
+    p.className = 'aside-why';
+    p.textContent = text;
+    return p;
+  }
+
+  // What else the last run changed; what it moved or left out is listed above it already.
+  function drawReceipt(receipt) {
+    const NAMES = { skipped: 'Skipped', new: 'New', changed: 'Changed', gone: 'Removed' };
+    const lines = (receipt?.lines ?? []).filter((l) => NAMES[l.kind]).map((l) => `${NAMES[l.kind]}: ${l.text}`);
+    if (!lines.length) { el.changes.replaceChildren(); return false; }
+    if (receipt.stayed) lines.push(`${receipt.stayed} stayed`);
+    const heading = document.createElement('h3');
+    heading.className = 'goals-heading';
+    const [date, time] = (receipt.at ?? '').split('T');
+    heading.textContent = ['Last change', date && date !== day ? shortDay(date) : '', time ?? ''].filter(Boolean).join(' ');
+    const list = document.createElement('ul');
+    list.append(...lines.map((text) => { const li = document.createElement('li'); li.textContent = text; return li; }));
+    el.changes.replaceChildren(heading, list);
+    return true;
+  }
+
+  function part(className, text) {
+    const s = document.createElement('span');
+    s.className = className;
+    s.textContent = text;
+    return s;
   }
 
   // An event from his calendar: shown so the day is whole, with nothing to tick or open.
   function eventRow(event) {
-    const part = (className, text) => {
-      const s = document.createElement('span');
-      s.className = className;
-      s.textContent = text;
-      return s;
-    };
     const li = document.createElement('li');
     li.className = 'item event';
     const what = part('what', '');
@@ -330,8 +454,11 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
       const source = draft ? 'plan' : text != null ? 'file' : 'none';
       const ticks = loadTicks(d);
       const parsed = !draft && text != null ? parseDay(text) : null;
-      const items = draft ?? parsed?.items.filter((i) => i.section !== 'goals') ?? [];
-      const entries = timeline(items, parsed?.events ?? []);
+      const items = draft?.map((block) => ({ block, start: block.start, end: block.end }))
+        ?? placed(d, parsed?.items.filter((i) => i.section !== 'goals') ?? [], ticks);
+      const entries = timeline(items, parsed?.events ?? []).map(({ item, event }) => ({
+        item: item && { ...item.block, start: item.start, end: item.end, state: draft ? 'open' : markNow(d, item.block, ticks[item.block.id]) }, event,
+      }));
       const li = document.createElement('li');
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -357,7 +484,7 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
         list.append(none);
       }
       for (const { item, event } of entries) {
-        const state = event ? 'event' : source === 'plan' ? 'open' : effectiveState({ ...item, state: ticks[item.id]?.state ?? item.state }, d, today, now);
+        const state = event ? 'event' : source === 'plan' ? 'open' : effectiveState(item, d, today, now);
         const { title } = event ?? splitItem(item);
         const it = document.createElement('li');
         it.className = event ? 'week-item event' : 'week-item';
@@ -486,25 +613,23 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
   }
 
   function row(item, tick, today, now, { draft = false } = {}) {
-    const fileState = tick?.state ?? item.state;
     const reason = tick ? (tick.reason ?? '') : (item.reason ?? '');
     const isGoal = item.section === 'goals';
     const split = splitItem(item);
     const { title } = split;
     // Moved here and not rewritten by the routine yet: the new time is what the screen shows.
     const move = isGoal || draft ? undefined : pendingMove(day, item);
-    const shown = move ? { ...item, start: move.start, end: move.end } : item;
-    const time = move ? `${move.start}–${move.end}` : split.time;
-    const state = effectiveState({ ...shown, state: fileState }, day, today, now);
-    // A draft, and a day that has not come yet, cannot be ticked or skipped here.
-    const readOnly = draft || day > today;
+    const shown = move?.start ? { ...item, start: move.start, end: move.end } : item;
+    const time = move?.start ? `${move.start}–${move.end}` : split.time;
+    const state = effectiveState({ ...shown, state: draft ? item.state : markNow(day, item, tick) }, day, today, now);
+    // A draft, a day that has not come yet, and what is planned on another day cannot be ticked here.
+    const readOnly = draft || day > today || (state === 'moved' && !move);
 
     const li = document.createElement('li');
     li.className = 'item';
     li.dataset.id = item.id;
-    li.dataset.state = state;
     li.dataset.unsaved = String(!!tick);
-    if (move) li.dataset.moved = 'true';
+    if (move?.start) li.dataset.moved = 'true';
 
     const label = document.createElement('label');
     label.className = 'tick';
@@ -512,18 +637,23 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
     box.type = 'checkbox';
     box.checked = state === 'done';
     box.setAttribute('aria-label', time ? `${time} ${title}` : title);
-    // Unticking a block that has ended means "I skipped it". Before it ends, or on a goal
-    // (only a task), an untick just undoes the tick.
+    // Unticking a block that has ended means it did not happen: later, or skipped? Nothing is saved
+    // until he says. Before it ends, or on a goal (only a task), an untick just undoes the tick.
     const ended = !isGoal && effectiveState({ ...shown, state: 'open' }, day, today, now) === 'done';
+    const isAsked = !readOnly && ended && state === 'done' && loadAsking(day)[item.id] === (shown.end ?? '');
+    if (isAsked) box.checked = false;
+    li.dataset.state = isAsked ? 'open' : state;
+    const undone = isAside(item.state) ? item.state : 'open'; // what an undone tap goes back to
     box.addEventListener('change', () => {
-      if (box.checked) setTick(item, 'done');
-      else if (!ended) setTick(item, 'open');
-      else { setTick(item, 'skipped'); focusReason(item.id); }
+      if (isAsked) { setAsking(item.id); draw(); }
+      else if (box.checked) { setTick(item, 'done'); if (isAside(state)) refocus(); }
+      else if (!ended || isAside(item.state)) setTick(item, undone);
+      else { setAsking(item.id, shown.end ?? ''); draw(); rowOf(item.id)?.querySelector('.choice button')?.focus(); }
     });
     if (!readOnly) label.append(box);
     // A goal line is a task: the whole line ticks it. A block's time and title open its sheet.
     const text = isGoal ? label : document.createElement('button');
-    if (time) {
+    if (time && !isAside(state)) { // not in the day: its old time is said with the reason
       const t = document.createElement('span');
       t.className = 'time';
       t.textContent = time;
@@ -537,12 +667,17 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
     text.type = 'button';
     text.className = 'open';
     text.setAttribute('aria-label', `Open ${title}`);
-    // Only a block of today that is still to come can be moved.
-    const movable = !readOnly && day === today && state === 'open' && !!shown.start && shown.end > now;
-    text.addEventListener('click', () => sheet.open(shown, {
-      day, today, now, draft, readOnly, parsed: parsedOf(day), state, reason,
-      onMove: movable ? (to) => moveBlock(item, shown, to) : undefined,
-    }));
+    // Out of the not placed list he may skip several: he stays there instead of being asked why.
+    const skipIt = () => { setTick(item, 'skipped'); if (isAside(state)) refocus(); else focusReason(item.id); };
+    // What has ended, or is not in the day, asks what became of it; a skipped block was his choice.
+    const unsettled = (ended && state === 'done') || isAside(state);
+    const openSheet = ({ later = false } = {}) => sheet.open(shown, {
+      day, today, now, draft, readOnly, parsed: parsedOf(day), state, reason, later,
+      where: whereText(item, today),
+      move: readOnly || state === 'skipped' || !shown.start ? undefined : moveChoice(item, shown, unsettled),
+      choice: readOnly || !unsettled ? undefined : { onDid: () => { setTick(item, 'done'); refocus(isAside(state) ? undefined : item.id); }, onSkip: skipIt },
+    });
+    text.addEventListener('click', () => openSheet());
     li.append(label, text);
     if (readOnly) return li;
 
@@ -553,10 +688,28 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
     skip.setAttribute('aria-pressed', String(state === 'skipped'));
     skip.setAttribute('aria-label', `Skip ${title}`);
     skip.addEventListener('click', () => {
-      if (state === 'skipped') { setTick(item, 'open'); return; }
-      setTick(item, 'skipped');
-      focusReason(item.id);
+      if (state === 'skipped') setTick(item, undone);
+      else skipIt();
     });
+    if (isAsked) {
+      // In place of the row's own Skip, so there is one of each.
+      const ask = document.createElement('div');
+      ask.className = 'choice';
+      ask.setAttribute('role', 'group');
+      ask.setAttribute('aria-label', `${title} did not happen`);
+      const button = (label, onClick) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'quiet-pill';
+        b.textContent = label;
+        b.addEventListener('click', onClick);
+        return b;
+      };
+      if (shown.start) ask.append(button('Do it later', () => openSheet({ later: true })));
+      ask.append(button('Skip', skipIt));
+      li.append(ask);
+      return li;
+    }
     li.append(skip);
 
     if (state === 'skipped') {
@@ -585,13 +738,13 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
 
   function pendingMove(d, item) {
     const move = loadMoves(d)[item.id];
-    if (!move || move.start === item.start) return undefined;
+    if (!move || (move.start === item.start && !isAside(item.state))) return undefined;
     return (parsedOf(d)?.revision ?? 0) > move.rev ? undefined : move;
   }
 
   function loadChanges(today) {
     const pending = readJson(CHANGES_KEY);
-    return pending?.day === today ? pending : { day: today, at: 0, items: {} };
+    return pending?.day === today ? pending : { day: today, at: 0, items: stillWanted(pending?.items, today) };
   }
 
   function storeChanges(pending) {
@@ -624,9 +777,11 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
       writeJson(SENDING_KEY, batch);
       writeJson(CHANGES_KEY, null);
     }
-    const items = Object.values(batch.items ?? {});
-    // Yesterday's taps have nothing left to rebuild.
-    if (batch.day !== todayTallinn(new Date()) || !items.length) {
+    // Yesterday's taps have nothing left to rebuild, except a move to a day still to come.
+    const today = todayTallinn(new Date());
+    const wanted = batch.day === today ? batch.items ?? {} : stillWanted(batch.items, today);
+    const items = Object.values(wanted);
+    if (!items.length) {
       writeJson(SENDING_KEY, null);
       scheduleChanges();
       return;
@@ -634,15 +789,16 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
     sendingChanges = true;
     let failed = false;
     try {
-      await save(batch.day); // the day file shows the skip before the routine reads it
+      // The day files show the taps before the routine reads them.
+      for (const d of new Set([batch.day, ...items.map((c) => c.day).filter(Boolean)])) await save(d);
       await enqueueRequest(changeRequest(items), () => writeJson(SENDING_KEY, null));
       loadRequests();
     } catch (err) {
       failed = true;
       // Back with whatever was tapped since; the next tap or start tries again.
       if (readJson(SENDING_KEY)) {
-        const since = loadChanges(batch.day);
-        writeJson(CHANGES_KEY, { ...since, at: Date.now(), items: { ...batch.items, ...since.items } });
+        const since = loadChanges(today);
+        writeJson(CHANGES_KEY, { ...since, at: Date.now(), items: { ...wanted, ...since.items } });
         writeJson(SENDING_KEY, null);
       }
       setStatus(`Could not save the request: ${err.message}`, 'error');
@@ -664,7 +820,7 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
     const { title } = splitItem(item);
     if (state === 'skipped') {
       if (pending.items[backKey]) delete pending.items[backKey];
-      else if (pending.items[skipKey] || (ahead && item.state !== 'skipped')) {
+      else if (pending.items[skipKey] || (ahead && item.state !== 'skipped' && !(isAside(item.state) && !pendingMove(day, item)))) {
         pending.items[skipKey] = { type: 'skip', title, start: item.start, reason };
       } else return;
     } else if (pending.items[skipKey]) delete pending.items[skipKey];
@@ -673,23 +829,87 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
     storeChanges(pending);
   }
 
-  // The sheet's Move: returns what is wrong, or nothing when the block has moved.
-  function moveBlock(item, shown, to) {
-    const next = shiftBlock(shown.start, shown.end, to);
-    if (!next) return 'That does not fit before midnight.';
-    if (next.start === shown.start) return undefined;
+  // What the sheet's form offers: today first, with the first time that still fits for a block that
+  // has ended or was not placed (none left: tomorrow), and the block's own time for one still to come.
+  function moveChoice(item, shown, unsettled) {
+    const date = new Date();
+    const today = todayTallinn(date);
+    // Clear of what is fixed today; the routine moves the rest around it.
+    const plan = parsedOf(today);
+    const busy = (plan?.items ?? []).filter((i) => i.fixed && i.start && i.state === 'open' && !(day === today && i.id === item.id))
+      .map((i) => { const m = pendingMove(today, i); return m?.to ? null : m ?? i; }).filter(Boolean)
+      .concat((plan?.events ?? []).filter((e) => e.start));
+    const start = unsettled && shown.start ? freeStart(nowTallinn(date), shown.start, shown.end, busy) : shown.start;
+    return {
+      today,
+      days: Array.from({ length: MOVE_DAYS }, (_, i) => addDays(today, i)).map((d) => ({ value: d, label: dayName(d, today) })),
+      day: start ? today : addDays(today, 1),
+      start: start ?? '',
+      onMove: (to, at) => moveBlock(item, shown, to, at, unsettled),
+      onMoved: () => refocus(item.id),
+    };
+  }
+
+  function storeMove(id, move) {
     const moves = loadMoves(day);
-    if (next.start === item.start) delete moves[item.id];
-    else moves[item.id] = { ...next, rev: parsedOf(day)?.revision ?? 0 };
+    if (move) moves[id] = { ...move, rev: parsedOf(day)?.revision ?? 0 };
+    else delete moves[id];
     writeJson(movesKey(day), Object.keys(moves).length ? moves : null);
-    const pending = loadChanges(day);
-    const key = `move ${item.id}`;
-    const from = pending.items[key]?.start ?? shown.start; // where it really was before these taps
-    if (next.start === from) delete pending.items[key];
-    else pending.items[key] = { type: 'move', title: splitItem(item).title, start: from, to: next.start };
+  }
+
+  // Every day numbers its blocks from e1, and the taps of two days can wait in one list.
+  const moveKey = (id) => `move ${day} ${id}`;
+
+  // The sheet's Move and Do it later: returns what is wrong, or nothing when the block has moved.
+  function moveBlock(item, shown, to, at, unsettled) {
+    const date = new Date();
+    const today = todayTallinn(date);
+    if (to < today) return 'That day has passed.';
+    if (to === today && !at) return 'Choose a start time for today.';
+    if (to === today && unsettled && at <= nowTallinn(date)) return 'That time has passed. Choose a later one.';
+    const next = at ? shiftBlock(shown.start, shown.end, at) : null;
+    if (at && !next) return 'That does not fit before midnight.';
+    const pending = loadChanges(today);
+    const key = moveKey(item.id);
+    delete pending.items[`stay ${day} ${item.id}`];
+    const title = splitItem(item).title;
+    const change = pending.items[key];
+    setAsking(item.id);
+    if (to !== day) {
+      storeMove(item.id, { to, at });
+      pending.items[key] = { type: 'later', title, day, start: item.start, to, at };
+    } else {
+      const away = !!pendingMove(day, item)?.to; // on its way to another day; asked for already if not in `pending`
+      if (next.start === shown.start && !isAside(item.state) && !away) return undefined;
+      const gone = isAside(item.state) || (away && change?.type !== 'later');
+      const from = change?.type === 'move' ? change.start : shown.start; // where it really was before these taps
+      storeMove(item.id, next.start === item.start && !isAside(item.state) ? null : next);
+      if (gone && next.start === item.start) pending.items[key] = { type: 'back', title, start: item.start };
+      else if (next.start === from) delete pending.items[key];
+      else pending.items[key] = { type: 'move', title, start: from, to: next.start };
+    }
+    // It has not happened yet, so a tick for it no longer holds.
+    const ticks = loadTicks(day);
+    if (item.state === 'done') ticks[item.id] = { state: 'open' };
+    else delete ticks[item.id];
+    storeTicks(day, ticks);
     storeChanges(pending);
     draw();
+    scheduleSave();
+    const when = [to !== day && dayInText(to, today), at].filter(Boolean).join(' ');
+    setStatus(`✓ ${title} moved to ${when}`, 'ok');
     return undefined;
+  }
+
+  // Ticked or skipped after all: the move to another day is off. Already sent, it is taken back.
+  function dropLater(item) {
+    const { to } = pendingMove(day, item) ?? {};
+    if (!to) return;
+    storeMove(item.id, null);
+    const pending = loadChanges(todayTallinn(new Date()));
+    if (pending.items[moveKey(item.id)]) delete pending.items[moveKey(item.id)];
+    else pending.items[`stay ${day} ${item.id}`] = { type: 'stay', title: splitItem(item).title, day, start: item.start, to };
+    storeChanges(pending);
   }
 
   // A logger saved a session: the block counts as done (shown at once when its day is on screen).
@@ -706,12 +926,24 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
     for (const li of root.querySelectorAll('li.item[data-id]')) li.dataset.unsaved = String(!!ticks[li.dataset.id]);
   }
 
+  const rowOf = (id) => root.querySelector(`li[data-id="${CSS.escape(id)}"]`);
+
   function focusReason(id) {
-    root.querySelector(`li[data-id="${CSS.escape(id)}"] .reason`)?.focus();
+    rowOf(id)?.querySelector('.reason')?.focus();
+  }
+
+  // Drawing again replaces the rows, so the focus is put back: on this block, or on the closed line
+  // when the block is behind it (or he was working in that list).
+  function refocus(id) {
+    const li = id === undefined ? null : rowOf(id);
+    const open = li && !li.closest('details:not([open])') ? li.querySelector('.open') : null;
+    (open ?? el.more.querySelector('summary')).focus({ preventScroll: true });
   }
 
   // A change is kept only while it differs from the file, and saved a moment after the last tap.
   function setTick(item, state, reason, { redraw = true } = {}) {
+    setAsking(item.id);
+    dropLater(item);
     const ticks = loadTicks(day);
     const clean = state === 'skipped' ? (reason ?? ticks[item.id]?.reason ?? item.reason ?? '').replace(/\s+/g, ' ').trim() : '';
     const same = state === item.state && (state !== 'skipped' || clean === (item.reason ?? ''));
@@ -732,6 +964,7 @@ export function createScheduleTab({ root, getSettings, fetchFn, enqueueRequest, 
   // ---------- loading ----------
 
   async function load(d) {
+    if (d !== day) el.more.open = false;
     day = d;
     const token = ++loadToken;
     draw(); // a day seen before stays on screen while it reloads; a new one shows blank, not "empty"

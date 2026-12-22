@@ -126,7 +126,7 @@
         <p id="week-focus" class="week-focus" hidden></p>
         <ul id="week-days" class="week-days" aria-label="Week" hidden></ul>
         <p id="day-draft" class="day-draft" hidden>Draft from the week plan. Not planned in full yet.</p>
-        <p id="day-empty" class="day-empty" hidden>No schedule yet — it is made at 06:30.</p>
+        <p id="day-empty" class="day-empty" hidden>Nothing planned. The routine plans at 06:30, or type below and it plans now.</p>
         <ul id="schedule-items" class="items" aria-label="Schedule"></ul>
         <div id="goals-view" class="goals-view" hidden>
           <h3 id="goals-heading" class="goals-heading" hidden>Due this week</h3>
@@ -165,7 +165,17 @@
             <ul id="rule-list" class="rule-list"></ul>
           </details>
         </div>
-        <p id="day-notes" class="day-notes" hidden></p>
+        <div id="day-questions" class="day-notes day-questions" hidden></div>
+        <details id="day-more" class="done-goals day-more" hidden>
+          <summary></summary>
+          <h3 id="aside-moved-heading" class="goals-heading">Moved</h3>
+          <ul id="aside-moved" class="items aside" aria-labelledby="aside-moved-heading"></ul>
+          <h3 id="aside-unplaced-heading" class="goals-heading">Not placed</h3>
+          <ul id="aside-unplaced" class="items aside" aria-labelledby="aside-unplaced-heading"></ul>
+          <div id="day-changes" class="day-changes"></div>
+          <h3 id="day-notes-heading" class="goals-heading">Notes</h3>
+          <div id="day-notes" class="day-notes"></div>
+        </details>
         <section id="evening" class="evening" aria-labelledby="evening-heading" hidden>
           <h3 id="evening-heading" class="evening-heading">How was today?</h3>
           <div class="energy-row" role="group" aria-label="Energy, 1 low to 5 high">
@@ -218,6 +228,7 @@
         <h3 id="questions-heading" class="request-status-heading">Your questions</h3>
         <ul id="question-list" class="request-list question-list"></ul>
       </section>
+      <p id="ask-empty" class="day-empty" hidden></p>
     </section>
   </main>
 
@@ -248,9 +259,16 @@
         <p class="sheet-kind"></p>
         <p class="sheet-state"></p>
       </header>
-      <form id="move-form" class="sheet-move" hidden>
-        <label for="move-start">Start</label>
-        <input id="move-start" type="time" required>
+      <div id="sheet-actions" class="sheet-actions" hidden>
+        <button id="sheet-did" class="quiet-pill" type="button">Did it</button>
+        <button id="sheet-later" class="quiet-pill" type="button" aria-expanded="false" aria-controls="move-form">Do it later</button>
+        <button id="sheet-skip" class="quiet-pill" type="button">Skip</button>
+      </div>
+      <form id="move-form" class="sheet-move" novalidate hidden>
+        <label for="move-day">Day</label>
+        <label id="move-start-label" for="move-start">Start</label>
+        <select id="move-day"></select>
+        <input id="move-start" type="time" aria-describedby="move-error">
         <button id="move-send" class="send" type="submit">Move</button>
         <p id="move-error" class="sheet-move-error" role="alert"></p>
       </form>

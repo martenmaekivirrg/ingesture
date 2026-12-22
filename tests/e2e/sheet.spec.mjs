@@ -233,16 +233,48 @@ test.describe('gym logger', () => {
     await expect.poll(() => page.evaluate(() => localStorage.getItem('ingesture.workout.2026-12-07.Chest and triceps'))).toBeNull();
   });
 
-  test('a ticked set without reps stops Finish and is marked', async ({ page }) => {
+  test('a ticked set that cannot be read stops Finish, with the reason in the sheet', async ({ page }) => {
     const log = await mockRepo(page, files());
     await openSchedule(page);
     await openBlock(page, 'Gym – Chest and triceps');
-    await setRow(page, 'Pec deck', 1).getByLabel('Set 1 reps').fill('');
+    await setRow(page, 'Pec deck', 1).getByLabel('Set 1 reps').fill('0');
     await sheet(page).getByRole('button', { name: 'Finish workout' }).click();
     await expect(setRow(page, 'Pec deck', 1).getByLabel('Set 1 reps')).toHaveAttribute('aria-invalid', 'true');
-    await expect(page.locator('#schedule-status')).toHaveText('Some ticked sets need a weight in kg (or empty for bodyweight) and a number of reps.');
+    // The sheet covers the tab's status line, so the reason must be shown inside the sheet.
+    const error = sheet(page).locator('.sheet-foot [role="alert"]');
+    await expect(error).toHaveText('Some ticked sets need a weight in kg (or empty for bodyweight) and a number of reps.');
+    await expect(error).toBeInViewport();
+    await expect(page.locator('#schedule-status')).toHaveText('');
     await expect(sheet(page)).toBeVisible();
     expect(putsTo(log, CHEST_PATH)).toHaveLength(0);
+    await setRow(page, 'Pec deck', 1).getByLabel('Set 1 reps').fill('12');
+    await expect(error).toHaveText('');
+  });
+
+  test('clearing the reps unticks the set', async ({ page }) => {
+    await mockRepo(page, files());
+    await openSchedule(page);
+    await openBlock(page, 'Gym – Chest and triceps');
+    const row = setRow(page, 'Pec deck', 1);
+    await row.getByLabel('Set 1 reps').fill('');
+    await expect(row.getByRole('button', { name: 'Set 1 done' })).toHaveAttribute('aria-pressed', 'false');
+    await row.getByLabel('Set 1 reps').fill('11');
+    await expect(row.getByRole('button', { name: 'Set 1 done' })).toHaveAttribute('aria-pressed', 'true');
+    await row.getByLabel('Set 1 reps').fill('');
+    await expect(row.getByRole('button', { name: 'Set 1 done' })).toHaveAttribute('aria-pressed', 'false');
+    await expect(sheet(page).getByRole('button', { name: 'Finish workout' })).toBeDisabled();
+  });
+
+  test('ticking a set with no reps asks for the reps instead', async ({ page }) => {
+    await mockRepo(page, files());
+    await openSchedule(page);
+    await openBlock(page, 'Gym – Chest and triceps');
+    const row = setRow(page, 'Pec deck', 1);
+    await row.getByLabel('Set 1 reps').fill('');
+    await row.getByRole('button', { name: 'Set 1 done' }).click();
+    await expect(row.getByRole('button', { name: 'Set 1 done' })).toHaveAttribute('aria-pressed', 'false');
+    await expect(row.getByLabel('Set 1 reps')).toBeFocused();
+    await expect(sheet(page).getByRole('button', { name: 'Finish workout' })).toBeDisabled();
   });
 
   test('the split file opens offline from the last copy', async ({ page }) => {
@@ -257,6 +289,156 @@ test.describe('gym logger', () => {
     await expect(setRow(page, 'Incline DB press', 1).getByLabel('Set 1 weight, kg')).toHaveValue('27.5');
   });
 
+  const names = (page) => sheet(page).locator('.exercise').evaluateAll((els) => els.map((e) => e.dataset.name));
+  const option = async (page, name, label) => {
+    await exercise(page, name).getByRole('button', { name: `Options for ${name}` }).click();
+    return exercise(page, name).getByRole('button', { name: label });
+  };
+
+  test('an exercise moves up and down, and keeps its place after a reload', async ({ page }) => {
+    await mockRepo(page, files());
+    await openSchedule(page);
+    await openBlock(page, 'Gym – Chest and triceps');
+    await (await option(page, 'Pec deck', 'Move up')).click();
+    const moved = ['Bench press', 'Incline DB press', 'JM press', 'Pec deck', 'Single-arm cable pushdown', 'Elevated deep push-up'];
+    expect(await names(page)).toEqual(moved);
+    await openSchedule(page);
+    await openBlock(page, 'Gym – Chest and triceps');
+    expect(await names(page)).toEqual(moved);
+    await expect(await option(page, 'Bench press', 'Move up')).toBeDisabled();
+    await expect(await option(page, 'Elevated deep push-up', 'Move down')).toBeDisabled();
+  });
+
+  test('an exercise can be skipped today and brought back', async ({ page }) => {
+    await mockRepo(page, files());
+    await openSchedule(page);
+    await openBlock(page, 'Gym – Chest and triceps');
+    await (await option(page, 'JM press', 'Skip today')).click();
+    await expect(exercise(page, 'JM press')).toHaveAttribute('data-skipped', 'true');
+    await expect(exercise(page, 'JM press')).toHaveText('JM press · skipped today');
+    await expect(exercise(page, 'JM press').locator('li.set')).toHaveCount(0);
+    await exercise(page, 'JM press').getByRole('button', { name: 'JM press · skipped today' }).click();
+    await expect(exercise(page, 'JM press').locator('li.set')).toHaveCount(3);
+    await expect(exercise(page, 'JM press')).not.toHaveAttribute('data-skipped', 'true');
+  });
+
+  test('an exercise with a ticked set cannot be skipped', async ({ page }) => {
+    await mockRepo(page, files());
+    await openSchedule(page);
+    await openBlock(page, 'Gym – Chest and triceps');
+    await setRow(page, 'Incline DB press', 1).getByRole('button', { name: 'Set 1 done' }).click();
+    await expect(await option(page, 'Incline DB press', 'Skip today')).toBeDisabled();
+  });
+
+  test('ticking a set while the menu is open turns Skip off', async ({ page }) => {
+    const log = await mockRepo(page, files());
+    await openSchedule(page);
+    await openBlock(page, 'Gym – Chest and triceps');
+    const skip = await option(page, 'JM press', 'Skip today');
+    await expect(skip).toBeEnabled();
+    await setRow(page, 'JM press', 1).getByRole('button', { name: 'Set 1 done' }).click();
+    await expect(skip).toBeDisabled();
+    await setRow(page, 'JM press', 1).getByRole('button', { name: 'Set 1 done' }).click();
+    await expect(skip).toBeEnabled();
+    expect(putsTo(log, CHEST_PATH)).toHaveLength(0);
+  });
+
+  test('skipping changes nothing in the plan', async ({ page }) => {
+    const log = await mockRepo(page, files());
+    await openSchedule(page);
+    await openBlock(page, 'Gym – Chest and triceps');
+    await (await option(page, 'JM press', 'Skip today')).click();
+    await page.keyboard.press('Escape');
+    await logSession(page);
+    await expect(page.locator('#schedule-status')).toHaveText('✓ logged in Chest and triceps');
+    const [put] = putsTo(log, CHEST_PATH);
+    expect(put.text).toContain('| JM press | 3 × 8–12 | 20 kg | 10, 8, 9 | 2026-11-30 |');
+    expect(put.text).toContain(`\n${LINE}\n`);
+  });
+
+  const addExercise = async (page, name) => {
+    await sheet(page).getByRole('button', { name: 'Add exercise' }).click();
+    await sheet(page).getByLabel('Exercise name').fill(name);
+    await sheet(page).getByRole('button', { name: 'Add', exact: true }).click();
+  };
+
+  test('an exercise from the log is added with last time’s sets', async ({ page }) => {
+    await mockRepo(page, { ...files(), [CHEST_PATH]: { text: `${CHEST.trimEnd()}\n- 2026-12-01: Cable fly 15 kg × 12, 10\n`, sha: 'sha-c' } });
+    await openSchedule(page);
+    await openBlock(page, 'Gym – Chest and triceps');
+    await sheet(page).getByRole('button', { name: 'Add exercise' }).click();
+    await expect(sheet(page).locator('#exercise-names option[value="Cable fly"]')).toHaveCount(1);
+    await expect(sheet(page).locator('#exercise-names option[value="Pec deck"]')).toHaveCount(0); // already in the workout
+    await sheet(page).getByLabel('Exercise name').fill('Cable fly');
+    await sheet(page).getByRole('button', { name: 'Add', exact: true }).click();
+    expect((await names(page)).at(-1)).toBe('Cable fly');
+    await expect(exercise(page, 'Cable fly').locator('li.set')).toHaveCount(2);
+    await expect(setRow(page, 'Cable fly', 1).getByLabel('Set 1 weight, kg')).toHaveValue('15');
+    await expect(setRow(page, 'Cable fly', 1).getByLabel('Set 1 reps')).toHaveValue('12');
+    await expect(setRow(page, 'Cable fly', 1).locator('.prev')).toHaveText('15 × 12');
+    await expect(exercise(page, 'Cable fly').locator('.set-done[aria-pressed="true"]')).toHaveCount(0);
+  });
+
+  test('a new exercise starts with one empty set', async ({ page }) => {
+    await mockRepo(page, files());
+    await openSchedule(page);
+    await openBlock(page, 'Gym – Chest and triceps');
+    await addExercise(page, 'Face pull');
+    await expect(exercise(page, 'Face pull').locator('li.set')).toHaveCount(1);
+    await expect(setRow(page, 'Face pull', 1).getByLabel('Set 1 weight, kg')).toHaveValue('');
+    await expect(setRow(page, 'Face pull', 1).getByLabel('Set 1 reps')).toHaveValue('');
+  });
+
+  test('adding a skipped exercise brings it back', async ({ page }) => {
+    await mockRepo(page, files());
+    await openSchedule(page);
+    await openBlock(page, 'Gym – Chest and triceps');
+    await (await option(page, 'JM press', 'Skip today')).click();
+    await addExercise(page, 'jm press');
+    await expect(sheet(page).locator('.exercise[data-name="JM press"]')).toHaveCount(1);
+    await expect(exercise(page, 'JM press')).not.toHaveAttribute('data-skipped', 'true');
+    await expect(exercise(page, 'JM press').locator('li.set')).toHaveCount(3);
+  });
+
+  test('a name with ; is refused with the reason', async ({ page }) => {
+    await mockRepo(page, files());
+    await openSchedule(page);
+    await openBlock(page, 'Gym – Chest and triceps');
+    await addExercise(page, 'Fly; cable');
+    await expect(sheet(page).locator('.add-exercise [role="alert"]')).toHaveText('A name can’t contain “;”.');
+    await expect(sheet(page).locator('.add-exercise [role="alert"]')).toBeInViewport();
+    await expect(sheet(page).locator('.exercise')).toHaveCount(6);
+  });
+
+  test('an added exercise is logged and comes back on reopening', async ({ page }) => {
+    const log = await mockRepo(page, files());
+    await openSchedule(page);
+    await openBlock(page, 'Gym – Chest and triceps');
+    await addExercise(page, 'Face pull');
+    await setRow(page, 'Face pull', 1).getByLabel('Set 1 weight, kg').fill('20');
+    await setRow(page, 'Face pull', 1).getByLabel('Set 1 reps').fill('15'); // ticks itself
+    await page.keyboard.press('Escape');
+    await logSession(page);
+    await expect(page.locator('#schedule-status')).toHaveText('✓ logged in Chest and triceps');
+    const [put] = putsTo(log, CHEST_PATH);
+    expect(put.text).toContain(`\n${LINE}; Face pull 20 kg × 15\n`);
+    expect(put.text).not.toContain('| Face pull |');
+    await openBlock(page, 'Gym – Chest and triceps');
+    await expect(setRow(page, 'Face pull', 1).getByRole('button', { name: 'Set 1 done' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('an added exercise can be removed', async ({ page }) => {
+    await mockRepo(page, files());
+    await openSchedule(page);
+    await openBlock(page, 'Gym – Chest and triceps');
+    await addExercise(page, 'Face pull');
+    await (await option(page, 'Face pull', 'Remove')).click();
+    await expect(sheet(page).locator('.exercise[data-name="Face pull"]')).toHaveCount(0);
+    await openSchedule(page);
+    await openBlock(page, 'Gym – Chest and triceps');
+    await expect(sheet(page).locator('.exercise[data-name="Face pull"]')).toHaveCount(0);
+  });
+
   test('a draft day shows the workout read only', async ({ page }) => {
     await mockRepo(page, files());
     await openSchedule(page);
@@ -267,6 +449,8 @@ test.describe('gym logger', () => {
     await expect(sheet(page).locator('#move-form')).toBeHidden();
     await expect(setRow(page, 'Incline DB press', 1).locator('.prev')).toHaveText('27.5 × 10');
     await expect(sheet(page).getByRole('button', { name: 'Finish workout' })).toHaveCount(0);
+    await expect(sheet(page).getByRole('button', { name: /^Options for / })).toHaveCount(0);
+    await expect(sheet(page).getByRole('button', { name: 'Add exercise' })).toHaveCount(0);
   });
 });
 

@@ -76,11 +76,31 @@ test('offline capture is queued and sent after reconnecting', async ({ page, con
   await page.unroute('https://api.github.com/**');
   const after = await mockGitHub(page, 201);
   await context.setOffline(false); // fires 'online' → the app resends by itself
-  await expect(page.locator('#status')).toHaveText('✓ in inbox');
+  await expect(page.locator('#status')).toHaveText('Everything is in the vault.');
   await expect(page.locator('#queued')).toBeHidden();
   expect(puts).toHaveLength(0);
   expect(after).toHaveLength(1);
   expect(after[0].text).toContain('Thought on the tram');
+});
+
+test('two captures kept offline both go once back online', async ({ page, context }) => {
+  await withToken(page);
+  await mockGitHub(page, 201);
+  await page.goto('/');
+  await context.setOffline(true);
+  await page.route('https://api.github.com/**', (r) => r.abort('internetdisconnected'));
+  await page.fill('#text', 'First thought');
+  await page.click('#send');
+  await expect(page.locator('#queued')).toHaveText('queued (1)');
+  await page.fill('#text', 'Second thought');
+  await page.click('#send');
+  await expect(page.locator('#queued')).toHaveText('queued (2)');
+  await page.unroute('https://api.github.com/**');
+  const after = await mockGitHub(page, 201);
+  await context.setOffline(false);
+  await expect(page.locator('#status')).toHaveText('Everything is in the vault.');
+  await expect(page.locator('#queued')).toBeHidden();
+  expect(after.filter((p) => p.url.endsWith('.md'))).toHaveLength(2);
 });
 
 test('a rejected token keeps the capture and opens Settings', async ({ page }) => {

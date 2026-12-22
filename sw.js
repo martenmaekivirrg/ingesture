@@ -1,11 +1,11 @@
 // Ingesture service worker: offline app shell + Android share target.
 // Docs: MDN share_target ("Receiving share data using POST"), checked 2026-11-24 via Context7.
 
-const CACHE = 'ingesture-v21';
+const CACHE = 'ingesture-v22';
 const SHELL = [
   './', './index.html', './app.css', './app.js', './manifest.webmanifest',
   './lib/capture.mjs', './lib/github.mjs', './lib/queue.mjs', './lib/image.mjs', './lib/sender.mjs',
-  './lib/schedule.mjs', './lib/requests.mjs', './lib/week.mjs', './lib/notefile.mjs', './lib/gym.mjs', './lib/cardio.mjs', './lib/ask.mjs', './lib/review.mjs', './lib/goals.mjs', './lib/preferences.mjs', './lib/suggestions.mjs', './lib/fileupload.mjs', './lib/changes.mjs', './lib/linktext.mjs', './learned.mjs', './schedule-tab.mjs', './block-sheet.mjs', './ask-tab.mjs',
+  './lib/schedule.mjs', './lib/requests.mjs', './lib/week.mjs', './lib/notefile.mjs', './lib/gym.mjs', './lib/session.mjs', './lib/cardio.mjs', './lib/ask.mjs', './lib/review.mjs', './lib/goals.mjs', './lib/preferences.mjs', './lib/suggestions.mjs', './lib/fileupload.mjs', './lib/changes.mjs', './lib/daysummary.mjs', './lib/linktext.mjs', './learned.mjs', './schedule-tab.mjs', './block-sheet.mjs', './ask-tab.mjs',
   './icons/icon-192.png', './icons/icon-512.png',
 ];
 

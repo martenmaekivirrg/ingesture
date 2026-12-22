@@ -290,3 +290,94 @@ test('parseDay reads the calendar events, and a past day record wins over them',
   assert.equal(recorded.evening.energy, 2);
   assert.deepEqual(parseDay('- [ ] hello %%id:a1%%').events, []);
 });
+
+// ---------- moved and not placed: [>] (honest states) ----------
+
+const day = (...lines) => ['---', 'date: 2026-12-21', 'revision: 7', '---', ...lines, ''].join('\n');
+const only = (line) => parseDay(day(line)).items[0];
+
+test('[>] with a day is moved to it, with its reason', () => {
+  const it = only('- [>] 17:30–18:10 Bike %%id:e7 routine:running-cardio to:2026-12-23 why:"party in the evening"%%');
+  assert.equal(it.state, 'moved');
+  assert.equal(it.to, '2026-12-23');
+  assert.equal(it.why, 'party in the evening');
+  assert.equal(it.start, '17:30');
+});
+
+test('[>] without a day, or with one that is no date, is not placed', () => {
+  const it = only('- [>] 20:45–20:55 Night smoothie %%id:e12 routine:meal-prep why:"party in the evening"%%');
+  assert.equal(it.state, 'unplaced');
+  assert.equal(it.why, 'party in the evening');
+  const broken = only('- [>] 20:45–20:55 Night smoothie %%id:e12 to:tomorrow%%');
+  assert.equal(broken.state, 'unplaced');
+  assert.equal(broken.to, undefined);
+});
+
+test("old files: the planner's own drops read as not placed, moves as moved, his skips as skipped", () => {
+  const drop = only('- [-] 20:45–20:55 Night smoothie %%id:e12 routine:meal-prep skip:"party in the evening" by:planner%%');
+  assert.equal(drop.state, 'unplaced');
+  assert.equal(drop.why, 'party in the evening');
+  assert.equal(drop.reason, undefined);
+  const moved = only('- [-] 16:00–17:00 Reading %%id:e3 routine:reading skip:"moved to 2026-12-10 in Calendar"%%');
+  assert.equal(moved.state, 'moved');
+  assert.equal(moved.to, '2026-12-10');
+  const his = only('- [-] 12:00–12:30 Reading %%id:e3 routine:reading skip:"eating"%%');
+  assert.equal(his.state, 'skipped');
+  assert.equal(his.reason, 'eating');
+  assert.equal(only('- [-] 12:00–12:30 Reading %%id:e3 skip:"removed in Calendar"%%').state, 'skipped');
+  // His own words, with no day in them, stay his skip.
+  assert.equal(only('- [-] 12:00–12:30 Reading %%id:e3 skip:"moved to the sofa"%%').state, 'skipped');
+});
+
+test('was: is the time a block had before it moved within the day', () => {
+  const it = only('- [ ] 19:00–20:15 Gym %%id:e6 routine:gym split:Shoulders and biceps was:14:15%%');
+  assert.equal(it.state, 'open');
+  assert.equal(it.was, '14:15');
+  assert.equal(it.split, 'Shoulders and biceps');
+});
+
+test('effectiveState: moved and not placed never turn into done', () => {
+  for (const state of ['moved', 'unplaced']) {
+    assert.equal(effectiveState(block({ state }), '2026-11-20', '2026-11-28', '12:00'), state);
+  }
+});
+
+test('setState on a [>] line drops what no longer holds, and only that', () => {
+  const line = '- [>] 17:30–18:10 Bike %%id:e7 goal:"Ride to:2026-12-23 why:"x" by:planner to:2026-12-23 why:"busy"%%\n';
+  const quoted = '- [>] 17:30–18:10 Bike %%id:e7 goal:"Go to:2026-01-01 by:planner" to:2026-12-23 why:"busy"%%\n';
+  assert.equal(setState(quoted, 'e7', 'done'), '- [x] 17:30–18:10 Bike %%id:e7 goal:"Go to:2026-01-01 by:planner"%%\n');
+  assert.equal(setState(quoted, 'e7', 'skipped', 'tired'), '- [-] 17:30–18:10 Bike %%id:e7 goal:"Go to:2026-01-01 by:planner" skip:"tired"%%\n');
+  assert.equal(setState(quoted, 'e7', 'open'), '- [ ] 17:30–18:10 Bike %%id:e7 goal:"Go to:2026-01-01 by:planner"%%\n');
+  assert.ok(setState(line, 'e7', 'done').startsWith('- [x] ')); // a broken comment is no crash
+});
+
+test('a tick on another line leaves a [>] line byte for byte', () => {
+  const moved = '- [>] 17:30–18:10 Bike %%id:e7 to:2026-12-23 why:"busy"%%';
+  const { text, missing } = applyTicks(day(moved, '- [ ] 20:00–20:30 Reading %%id:e8%%'), { e8: { state: 'done' } });
+  assert.ok(text.includes(`${moved}\n- [x] 20:00`));
+  assert.deepEqual(missing, []);
+});
+
+test('the receipt is read, and its lines are no blocks', () => {
+  const d = parseDay(day('- [ ] 18:30–23:59 Party %%id:e20 fixed:yes%%', '', '## Receipt', 'at: 2026-12-21T12:55',
+    '- moved: Bike · 17:30 → Wed 23.12 · party in the evening %%id:e7%%',
+    '- not placed: Night smoothie · 20:45 %%id:e12%%',
+    '- new: Party · 18:30 %%id:e20%%', '- stayed: 9', '', '## Notes', 'Why.'));
+  assert.equal(d.items.length, 1);
+  assert.equal(d.notes, 'Why.');
+  assert.deepEqual(d.receipt, {
+    at: '2026-12-21T12:55',
+    stayed: 9,
+    lines: [
+      { kind: 'moved', text: 'Bike · 17:30 → Wed 23.12 · party in the evening', id: 'e7' },
+      { kind: 'not placed', text: 'Night smoothie · 20:45', id: 'e12' },
+      { kind: 'new', text: 'Party · 18:30', id: 'e20' },
+    ],
+  });
+  assert.equal(parseDay(day('- [ ] 10:00–10:30 A %%id:e1%%')).receipt, null);
+});
+
+test("skipping an old planner drop does not take over the planner's reason", () => {
+  const drop = '- [-] 20:45–20:55 Night smoothie %%id:e12 routine:meal-prep skip:"party" by:planner%%\n';
+  assert.equal(setState(drop, 'e12', 'skipped'), '- [-] 20:45–20:55 Night smoothie %%id:e12 routine:meal-prep%%\n');
+});

@@ -112,7 +112,7 @@ test('a block that has ended counts as done without a tick', async ({ page }) =>
 test('missing day shows the empty message', async ({ page }) => {
   await mockRepo(page, {});
   await openSchedule(page);
-  await expect(page.locator('#day-empty')).toHaveText('No schedule yet — it is made at 06:30.');
+  await expect(page.locator('#day-empty')).toHaveText('Nothing planned. The routine plans at 06:30, or type below and it plans now.');
   await expect(page.locator('#schedule-items li')).toHaveCount(0);
 });
 
@@ -194,10 +194,11 @@ test('an offline request is queued', async ({ page, context }) => {
   await expect(page.locator('#schedule-status')).toHaveText('Saved on this phone. It will send when you are online.');
 });
 
-test('unticking a done block marks it skipped and saves it by itself', async ({ page }) => {
+test('unticking a done block and choosing Skip marks it skipped and saves it by itself', async ({ page }) => {
   const log = await mockRepo(page, { [DAY]: { text: WITH_BREAKFAST, sha: 'sha-1' } });
   await openSchedule(page);
   await page.getByRole('checkbox', { name: /Breakfast/ }).click();
+  await row(page, 'e4').locator('.choice').getByRole('button', { name: 'Skip' }).click();
   await expect(row(page, 'e4')).toHaveAttribute('data-state', 'skipped');
   await expect(row(page, 'e4').locator('.reason')).toBeFocused();
   await page.keyboard.type('late');
@@ -259,6 +260,7 @@ test('a skip made offline stays on the phone and is saved when back online', asy
   await expect(page.locator('#schedule-items li')).toHaveCount(4);
   await offline(page);
   await page.getByRole('checkbox', { name: /Breakfast/ }).click();
+  await row(page, 'e4').locator('.choice').getByRole('button', { name: 'Skip' }).click();
   await expect(page.locator('#schedule-status')).toHaveText('Offline — your changes are kept on this phone and saved when you are back online.');
   expect(await ticks(page)).toEqual({ e4: { state: 'skipped' } });
   await expect(row(page, 'e4')).toHaveAttribute('data-unsaved', 'true');

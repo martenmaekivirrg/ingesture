@@ -6,7 +6,7 @@ A small installable web app for capturing a thought (typed, or dictated with the
 - Every capture is saved on the device first (IndexedDB) and uploaded with the GitHub *Create or update file contents* API, so nothing is lost offline.
 - The GitHub token is a fine-grained token for one repository, typed in by the user and stored only in that browser.
 
-The **Schedule** tab plans your day: type what is on your mind, and a scheduled Claude run in the vault repository turns it into calendar events and tasks. Every block counts as done once it has ended, unless you untick it as skipped; changes save by themselves. It needs that routine and your own Google OAuth client; it does nothing without them.
+The **Schedule** tab plans your day: type what is on your mind, and a scheduled Claude run in the vault repository turns it into calendar events and tasks. Every block counts as done once it has ended. Untick one that did not happen and choose "Do it later" or "Skip": only a skipped activity is crossed out. What the plan moved to another day or could not place sits behind one line under the day. Changes save by themselves. It needs that routine and your own Google OAuth client; it does nothing without them.
 
 ## Opening the app with text (link contract)
 

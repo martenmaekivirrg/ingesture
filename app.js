@@ -79,8 +79,14 @@ function setStatus(text, kind = '', tab = activeTab) {
   line.className = `status ${kind}`.trim();
 }
 
+// The captures still on the phone after the last send round (offline, no token, or left from an
+// earlier visit): when one of them goes, the status line says nothing is left waiting.
+let waiting = new Set();
+
 async function showQueued() {
-  const n = (await store.all()).length;
+  const items = await store.all();
+  waiting = new Set(items.map((i) => i.id));
+  const n = items.length;
   el.queued.hidden = n === 0;
   el.queued.textContent = n ? `queued (${n})` : '';
 }
@@ -115,7 +121,9 @@ async function flushOnce() {
       setStatus(ASK_COPY.sent, 'ok');
     } else if (r.sent > 0) {
       const schedule = sentKinds.has('schedule') && (activeTab === 'schedule' || !sentKinds.has('capture'));
-      setStatus(schedule ? COPY.sent : '✓ in inbox', 'ok');
+      // A capture that had waited on the phone went too: the queued count goes, so say none is left.
+      const cleared = before.some((i) => waiting.has(i.id));
+      setStatus(schedule ? COPY.sent : cleared ? 'Everything is in the vault.' : '✓ in inbox', 'ok');
     }
   } finally {
     await showQueued();
@@ -414,6 +422,8 @@ if ('serviceWorker' in navigator) {
   await tabs.ready;
   await takeShared();
   updateSendButton();
+  // Whatever is in the queue now was left from an earlier visit: it has been waiting.
+  await showQueued();
   if (!settings.token && !el.settings.open) openSettings();
   else await sendQueued();
   // Last, so the tab's loading and sending messages do not replace this one.

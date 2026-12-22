@@ -9,7 +9,8 @@
 
 import { getFile, putFile } from './lib/github.mjs';
 import { utf8ToBase64 } from './lib/capture.mjs';
-import { parseSplit, prefillSets, parseLogLine, logWorkout, parseWeight } from './lib/gym.mjs';
+import { parseSplit, prefillSets, logWorkout, parseWeight } from './lib/gym.mjs';
+import { startingDraft, sessionOrder, moveName, lastSets, exerciseSuggestions, checkName, weightText } from './lib/session.mjs';
 import { KINDS as CARDIO_KINDS, kindOf, parseCardioNote, parseDuration, formatDuration, pace, logCardio, recentCardio } from './lib/cardio.mjs';
 
 const TIME_PREFIX = /^\d{2}:\d{2}\s*[–-]\s*\d{2}:\d{2}\s*/;
@@ -90,37 +91,14 @@ function failureText(r, what) {
 
 const workoutKey = (day, split) => `ingesture.workout.${day}.${split}`;
 const splitPath = (split) => `routines/gym/${split}.md`;
-const weightText = (w) => (w === null || w === undefined ? '' : String(w));
-
-/** What he lifted last time before `day`: the newest Log line before it, else the `Last …` cells. */
-function previousSets(split, ex, day) {
-  for (let i = split.log.length - 1; i >= 0; i--) {
-    if (split.log[i].date >= day) continue;
-    const e = parseLogLine(split.log[i].line)?.entries.find((x) => x.name === ex.name);
-    if (e) return e.sets;
-  }
-  return ex.lastDone && ex.lastDone < day ? prefillSets(ex).filter((s) => s.reps !== null) : [];
-}
-
 const prevText = (s) => (s ? `${s.weight === null ? 'BW' : s.weight} × ${s.reps}` : '');
-
-/** The sets to show: the draft on this phone, else the day's Log line, else last time's. */
-function startingDraft(split, day) {
-  const today = split.log.find((l) => l.date === day);
-  const logged = today ? parseLogLine(today.line).entries : [];
-  const sets = {};
-  for (const ex of split.exercises) {
-    const fromLog = logged.find((e) => e.name === ex.name);
-    sets[ex.name] = (fromLog ? fromLog.sets : prefillSets(ex))
-      .map((s) => ({ w: weightText(s.weight), r: s.reps === null ? '' : String(s.reps), done: !!fromLog }));
-  }
-  return { sets, finished: false };
-}
 
 /** The ticked sets as log entries, or null when one of them can't be read. */
 function entriesOf(draft) {
   const entries = [];
   for (const [name, sets] of Object.entries(draft.sets)) {
+    // What the sheet shows as skipped today is never logged, whatever its sets say.
+    if (draft.skipped?.includes(name)) continue;
     const done = [];
     for (const s of sets.filter((x) => x.done)) {
       const weight = parseWeight(s.w);
@@ -175,10 +153,14 @@ const gymKind = {
     const loggedToday = split.log.some((l) => l.date === day);
 
     const finish = h('button', { type: 'button', id: 'finish-workout', class: 'send finish' }, 'Finish workout');
+    // The sheet covers the tab's status line, so a reason Finish refused is shown here.
+    const error = h('p', { class: 'sheet-error', role: 'alert' });
     const store = () => {
       draft.finished = false;
       writeJson(key, draft);
+      error.textContent = '';
       finish.disabled = !Object.values(draft.sets).some((sets) => sets.some((s) => s.done));
+      for (const menu of body.querySelectorAll('.exercise-menu')) menu.refresh?.();
     };
 
     function setRow(ex, sets, i, prev) {
@@ -190,30 +172,61 @@ const gymKind = {
       if (ctx.readOnly) return li;
       const done = h('button', { type: 'button', class: 'set-done', 'aria-pressed': String(s.done), 'aria-label': `Set ${n} done` });
       const mark = (on) => { s.done = on; done.setAttribute('aria-pressed', String(on)); };
-      done.addEventListener('click', () => { mark(!s.done); store(); });
+      const hasReps = () => String(s.r).trim() !== '';
       const input = (field, label, mode, placeholder) => h('input', {
         class: field === 'w' ? 'weight' : 'reps', type: 'text', inputmode: mode, autocomplete: 'off',
         'aria-label': label, placeholder, value: s[field],
-        // A changed number means the set was done that way: it ticks itself.
-        oninput: (e) => { s[field] = e.target.value; e.target.removeAttribute('aria-invalid'); mark(true); store(); },
+        // A changed number means the set was done that way: it ticks itself. With no reps it can't
+        // have been, so clearing the reps unticks it.
+        oninput: (e) => { s[field] = e.target.value; e.target.removeAttribute('aria-invalid'); mark(hasReps()); store(); },
+      });
+      const reps = input('r', `Set ${n} reps`, 'numeric', '–');
+      // A set without reps can't be logged: the tick asks for them instead of ticking.
+      done.addEventListener('click', () => {
+        if (!s.done && !hasReps()) { reps.focus(); return; }
+        mark(!s.done);
+        store();
       });
       li.append(
         h('span', { class: 'lift' },
           input('w', `Set ${n} weight, kg`, 'decimal', 'BW'),
           h('span', { class: 'unit', 'aria-hidden': 'true', text: 'kg ×' }),
-          input('r', `Set ${n} reps`, 'numeric', '–')),
+          reps),
         done,
       );
       return li;
     }
 
-    for (const ex of split.exercises) {
-      const sets = draft.sets[ex.name] ?? (draft.sets[ex.name] = prefillSets(ex).map((s) => ({ w: weightText(s.weight), r: s.reps === null ? '' : String(s.reps), done: false })));
-      const prev = previousSets(split, ex, day);
+    // Today's session (lib/session.mjs): his order and skips are kept in the draft, never in the plan.
+    const byName = new Map(split.exercises.map((ex) => [ex.name, ex]));
+    draft.order = sessionOrder(split.exercises.map((ex) => ex.name), draft);
+    draft.skipped = (draft.skipped ?? []).filter((n) => draft.order.includes(n));
+    draft.added = (draft.added ?? []).filter((n) => draft.order.includes(n));
+    const exercises = h('div', { class: 'exercises' });
+
+    // One exercise of today's session: its sets, or one line when it is skipped today.
+    function drawExercise(name) {
+      const ex = byName.get(name) ?? { name, scheme: '', lastWeight: '', lastReps: '', lastDone: '' };
+      if (!ctx.readOnly && draft.skipped.includes(name)) {
+        return h('section', { class: 'exercise', 'data-name': name, 'data-skipped': 'true', 'aria-label': name },
+          h('button', {
+            type: 'button', class: 'text-btn skipped', text: `${name} · skipped today`,
+            onclick: (e) => {
+              draft.skipped = draft.skipped.filter((n) => n !== name);
+              store();
+              const back = drawExercise(name);
+              e.currentTarget.closest('.exercise').replaceWith(back);
+              back.querySelector('.exercise-options')?.focus();
+            },
+          }));
+      }
+      const sets = draft.sets[name] ?? (draft.sets[name] = prefillSets(ex).map((s) => ({ w: weightText(s.weight), r: s.reps === null ? '' : String(s.reps), done: false })));
+      const prev = lastSets(split, name, day);
       const list = h('ol', { class: 'sets' }, ...sets.map((_, i) => setRow(ex, sets, i, prev)));
-      const section = h('section', { class: 'exercise', 'data-name': ex.name, 'aria-label': ex.name },
-        h('header', { class: 'exercise-head' }, h('h3', { text: ex.name }), h('p', { class: 'scheme', text: ex.scheme })),
-        list);
+      const head = h('header', { class: 'exercise-head' }, h('h3', { text: name }), h('p', { class: 'scheme', text: ex.scheme }));
+      const section = h('section', { class: 'exercise', 'data-name': name, 'aria-label': name }, head);
+      if (!ctx.readOnly) section.append(exerciseMenu(name, sets, head));
+      section.append(list);
       if (!ctx.readOnly) {
         section.append(h('button', {
           type: 'button', class: 'text-btn add-set', text: 'Add set',
@@ -225,9 +238,117 @@ const gymKind = {
           },
         }));
       }
-      body.append(section);
+      return section;
     }
+
+    // The ⋯ button in an exercise's header and the small menu it opens below the header.
+    function exerciseMenu(name, sets, head) {
+      const menu = h('div', { class: 'exercise-menu', role: 'group', 'aria-label': `${name}: today`, hidden: true });
+      const toggle = h('button', {
+        type: 'button', class: 'icon-btn exercise-options', 'aria-label': `Options for ${name}`, 'aria-expanded': 'false', text: '⋯',
+      });
+      const move = (delta) => () => {
+        draft.order = moveName(draft.order, name, delta);
+        store();
+        drawAll();
+        exercises.querySelector(`.exercise[data-name="${CSS.escape(name)}"] .exercise-options`)?.focus();
+      };
+      const up = h('button', { type: 'button', class: 'text-btn', text: 'Move up', onclick: move(-1) });
+      const down = h('button', { type: 'button', class: 'text-btn', text: 'Move down', onclick: move(1) });
+      // A set already done stays in the workout: only an untouched exercise can be skipped, and
+      // one added today (not in the plan, so nothing to skip) is removed instead.
+      const added = !byName.has(name);
+      const skip = h('button', {
+        type: 'button', class: 'text-btn', text: added ? 'Remove' : 'Skip today',
+        onclick: () => {
+          if (sets.some((s) => s.done)) return;
+          if (added) {
+            delete draft.sets[name];
+            draft.order = draft.order.filter((n) => n !== name);
+            draft.added = draft.added.filter((n) => n !== name);
+            store();
+            drawAll();
+            addOpen.focus();
+            return;
+          }
+          draft.skipped = [...draft.skipped, name];
+          store();
+          const line = drawExercise(name);
+          head.closest('.exercise').replaceWith(line);
+          line.querySelector('button')?.focus();
+        },
+      });
+      menu.append(up, down, skip);
+      // Run on opening and on every change (store), so a set ticked while the menu is open turns Skip off.
+      menu.refresh = () => {
+        const i = draft.order.indexOf(name);
+        up.disabled = i <= 0;
+        down.disabled = i >= draft.order.length - 1;
+        skip.disabled = sets.some((s) => s.done);
+      };
+      toggle.addEventListener('click', () => {
+        const open = menu.hidden;
+        menu.refresh();
+        menu.hidden = !open;
+        toggle.setAttribute('aria-expanded', String(open));
+      });
+      head.append(toggle);
+      return menu;
+    }
+
+    function drawAll() { exercises.replaceChildren(...draft.order.map(drawExercise)); }
+    drawAll();
+    body.append(exercises);
     if (ctx.readOnly) return;
+
+    // Add an exercise to today's workout only: logged in the Log line, never put in the plan.
+    const addOpen = h('button', { type: 'button', class: 'text-btn add-exercise-open', text: 'Add exercise', 'aria-expanded': 'false' });
+    const nameBox = h('input', { type: 'text', class: 'add-name', list: 'exercise-names', autocomplete: 'off', 'aria-label': 'Exercise name', placeholder: 'Exercise name' });
+    const known = h('datalist', { id: 'exercise-names' });
+    const addError = h('p', { class: 'sheet-error', role: 'alert' });
+    const addForm = h('form', { class: 'add-exercise', hidden: true },
+      nameBox, known, h('button', { type: 'submit', class: 'send add-go' }, 'Add'), addError);
+    const shown = () => draft.order.filter((n) => !draft.skipped.includes(n));
+    const closeAdd = () => { addForm.hidden = true; addOpen.setAttribute('aria-expanded', 'false'); nameBox.value = ''; addError.textContent = ''; };
+    const sectionOf = (name) => exercises.querySelector(`.exercise[data-name="${CSS.escape(name)}"]`);
+    addOpen.addEventListener('click', () => {
+      if (!addForm.hidden) { closeAdd(); return; }
+      const now = shown();
+      known.replaceChildren(...exerciseSuggestions(split).filter((n) => !now.includes(n)).map((n) => h('option', { value: n })));
+      addForm.hidden = false;
+      addOpen.setAttribute('aria-expanded', 'true');
+      addForm.scrollIntoView({ block: 'nearest' });
+      nameBox.focus();
+    });
+    nameBox.addEventListener('input', () => { addError.textContent = ''; });
+    addForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const r = checkName(nameBox.value, draft.order, exerciseSuggestions(split));
+      // The sheet scrolls, so the reason is brought into view or he would not see why nothing was added.
+      if (!r.ok) { addError.textContent = r.reason; addError.scrollIntoView({ block: 'nearest' }); nameBox.focus(); return; }
+      if (r.existing) {
+        // Already in today's workout: a skipped one comes back, a shown one is simply scrolled to.
+        if (draft.skipped.includes(r.existing)) {
+          draft.skipped = draft.skipped.filter((n) => n !== r.existing);
+          store();
+          sectionOf(r.existing).replaceWith(drawExercise(r.existing));
+        }
+      } else {
+        const last = lastSets(split, r.name, day);
+        draft.sets[r.name] = last.length
+          ? last.map((s) => ({ w: weightText(s.weight), r: s.reps === null ? '' : String(s.reps), done: false }))
+          : [{ w: '', r: '', done: false }];
+        draft.order = [...draft.order, r.name];
+        draft.added = [...draft.added, r.name];
+        store();
+        exercises.append(drawExercise(r.name));
+      }
+      closeAdd();
+      const target = sectionOf(r.existing ?? r.name);
+      target.scrollIntoView({ block: 'nearest' });
+      target.querySelector('input')?.focus();
+    });
+    body.append(h('div', { class: 'add-exercise-block' }, addOpen, addForm));
 
     finish.disabled = !Object.values(draft.sets).some((sets) => sets.some((s) => s.done));
     finish.addEventListener('click', async () => {
@@ -242,14 +363,14 @@ const gymKind = {
             if (!/^\d+$/.test(String(s.r).trim()) || Number(s.r) < 1) li.querySelector('.reps').setAttribute('aria-invalid', 'true');
           });
         }
-        ctx.setStatus(SHEET_COPY.invalid, 'error');
+        error.textContent = SHEET_COPY.invalid;
         return;
       }
       writeJson(key, { ...draft, finished: true, item: { id: item.id, state: item.state, reason: item.reason } });
       ctx.close();
       await saveWorkout(ctx, day, item.split);
     });
-    foot.append(...(loggedToday ? [h('p', { class: 'logged', text: 'Logged' })] : []), finish);
+    foot.append(error, ...(loggedToday ? [h('p', { class: 'logged', text: 'Logged' })] : []), finish);
     foot.hidden = false;
   },
 };
@@ -409,8 +530,11 @@ function kindLine(item) {
   return '';
 }
 
-function stateLine({ draft, state, reason }) {
+function stateLine({ draft, state, reason, where, later }) {
   if (draft) return 'Draft from the week plan';
+  if (state === 'done' && later) return 'Not done'; // he has just unticked it
+  if (state === 'moved') return `Moved ${where}`;
+  if (state === 'unplaced') return where ? `Not placed: ${where}` : 'Not placed';
   if (state === 'done') return 'Done';
   if (state === 'skipped') return reason ? `Skipped: ${reason}` : 'Skipped';
   return 'To do';
@@ -426,17 +550,52 @@ export function createBlockSheet(deps) {
   const el = {
     time: q('.sheet-time'), title: q('#block-sheet-title'), kind: q('.sheet-kind'), state: q('.sheet-state'),
     body: q('.sheet-body'), foot: q('.sheet-foot'), close: q('.sheet-close'),
-    move: q('#move-form'), moveStart: q('#move-start'), moveError: q('#move-error'),
+    move: q('#move-form'), moveDay: q('#move-day'), moveStart: q('#move-start'),
+    moveStartLabel: q('#move-start-label'), moveError: q('#move-error'),
+    actions: q('#sheet-actions'), did: q('#sheet-did'), later: q('#sheet-later'), skip: q('#sheet-skip'),
   };
   let opened = 0; // only the newest open may draw its body
-  let onMove = null; // given for a block that can still be moved
+  // For a block that can be moved: { days: [{ value, label }], day, today, start, onMove(day, start), onMoved() }.
+  let move = null;
+  // For a block that has ended or was not placed: what became of it, { onDid(), onSkip() }.
+  let choice = null;
 
   el.move.addEventListener('submit', (e) => {
     e.preventDefault();
-    const error = onMove?.(el.moveStart.value);
-    if (error) el.moveError.textContent = error;
-    else dialog.close();
+    const error = move?.onMove(el.moveDay.value, el.moveStart.value);
+    if (error) {
+      el.moveError.textContent = error;
+      el.moveStart.setAttribute('aria-invalid', 'true');
+      el.moveStart.focus();
+      return;
+    }
+    const { onMoved } = move;
+    dialog.close();
+    onMoved(); // after the close, which hands the focus to a row that was just redrawn
   });
+
+  // The suggested time is for the suggested day; on another day the routine picks one unless he does.
+  let timeTouched = false;
+  const clearError = () => { el.moveError.textContent = ''; el.moveStart.removeAttribute('aria-invalid'); };
+  el.moveStart.addEventListener('input', () => { timeTouched = true; clearError(); });
+  el.moveDay.addEventListener('change', () => {
+    clearError();
+    if (!timeTouched) el.moveStart.value = el.moveDay.value === move.day ? move.start : '';
+    labelStart();
+  });
+  function labelStart() {
+    el.moveStartLabel.textContent = el.moveDay.value === move.today ? 'Start' : 'Start (optional)';
+  }
+
+  function showMove(open) {
+    el.move.hidden = !open;
+    el.later.setAttribute('aria-expanded', String(open));
+    if (open && choice) el.moveDay.focus();
+  }
+  el.later.addEventListener('click', () => showMove(true));
+  // The dialog closes first, so its focus does not come back over the reason field.
+  el.did.addEventListener('click', () => { const { onDid } = choice; dialog.close(); onDid(); });
+  el.skip.addEventListener('click', () => { const { onSkip } = choice; dialog.close(); onSkip(); });
 
   // Back on the phone closes the sheet instead of leaving the app: opening adds a history entry.
   // Closing it another way steps back over that entry; that step's popstate must not close a sheet
@@ -461,11 +620,19 @@ export function createBlockSheet(deps) {
     el.kind.textContent = kindLine(item);
     el.kind.hidden = !el.kind.textContent;
     el.state.textContent = stateLine(ctx);
-    el.state.dataset.state = ctx.draft ? 'draft' : ctx.state;
-    onMove = ctx.onMove ?? null;
-    el.move.hidden = !onMove;
-    el.moveStart.value = item.start ?? '';
-    el.moveError.textContent = '';
+    el.state.dataset.state = ctx.draft ? 'draft' : ctx.later ? 'open' : ctx.state;
+    move = ctx.move ?? null;
+    choice = ctx.choice ?? null;
+    el.actions.hidden = !choice || !!ctx.later; // the row has just asked: only the time is left
+    el.later.hidden = !move;
+    timeTouched = false;
+    clearError();
+    if (move) {
+      el.moveDay.replaceChildren(...move.days.map(({ value, label }) => h('option', { value, text: label })));
+      el.moveDay.value = move.day;
+      el.moveStart.value = move.start;
+      labelStart();
+    }
     el.body.replaceChildren();
     el.foot.replaceChildren();
     el.foot.hidden = true;
@@ -473,8 +640,9 @@ export function createBlockSheet(deps) {
       dialog.showModal();
       history.pushState({ sheet: true }, '');
     }
+    showMove(!!move && (!choice || !!ctx.later)); // after the dialog is open, so the day can take the focus
     const kind = KINDS.find((k) => k.match(item));
-    if (kind) {
+    if (kind && !ctx.later) {
       await kind.render({
         ...deps, ...ctx, item, body: el.body, foot: el.foot,
         isCurrent: () => token === opened && dialog.open,

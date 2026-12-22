@@ -66,6 +66,15 @@ test.beforeEach(async ({ page, context }) => {
   await page.addInitScript((s) => localStorage.setItem('ingesture.settings', JSON.stringify(s)), SETTINGS);
 });
 
+test('with no questions yet, the tab says where answers come from', async ({ page }) => {
+  await mockRepo(page, {});
+  await page.goto('/?tab=ask');
+  await expect(page.locator('#ask-empty')).toHaveText('Answers come from your notes only, a few minutes after you ask. Try: “What did Maltz say about self-image?”');
+  await ask(page, 'What did Maltz say about self-image?');
+  await expect(page.locator('#ask-empty')).toBeHidden();
+  await expect(page.locator('#questions')).toBeVisible();
+});
+
 test('sending a question uploads a capture marked ask', async ({ page }) => {
   const log = await mockRepo(page, {});
   await page.goto('/?tab=ask');
