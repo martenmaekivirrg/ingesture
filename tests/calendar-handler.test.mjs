@@ -41,7 +41,7 @@ test('a move changes the time of the same event and nothing else', async () => {
   const r = await w.change(1);
   assert.equal(r.status, 200);
   assert.equal(r.ok, true);
-  assert.equal(r.event.start.dateTime, '2026-12-24T15:00:00+02:00');
+  assert.equal(r.event.start, '2026-12-24T15:00');
   const now = w.event('gym');
   assert.deepEqual({ ...content(now), start: 0, end: 0 }, { ...content({ status: 'confirmed', ...EVENT }), start: 0, end: 0 });
   assert.equal(r.event.etag, now.etag);
@@ -53,7 +53,7 @@ test('the time before is in the table before Google is changed', async () => {
   await w.change(1);
   const order = w.calls.filter((c) => c.method !== 'GET' && c.to !== 'oauth2').map((c) => `${c.to} ${c.method}`);
   assert.deepEqual(order, ['project POST', 'www PATCH', 'project PATCH']);
-  assert.equal(w.rows.get(uuid(1)).before.start.dateTime, EVENT.start.dateTime);
+  assert.equal(w.rows.get(uuid(1)).before[0].start.dateTime, EVENT.start.dateTime);
   assert.equal(w.rows.get(uuid(1)).state, 'done');
 });
 
@@ -135,7 +135,7 @@ test('an event changed elsewhere is not touched, and the new version comes back'
   assert.equal(r.status, 409);
   assert.equal(r.kind, 'changed');
   assert.equal(r.event.etag, '"1"');
-  assert.equal(r.event.start.dateTime, EVENT.start.dateTime);
+  assert.equal(r.event.start, '2026-12-24T10:00');
   assert.equal(w.writes().length, 0);
   assert.equal(w.rows.size, 0);
 });
@@ -328,6 +328,25 @@ test('an expired Google login is told apart', async () => {
 test('an event he may only read is refused', async () => {
   const w = setup({ fail: (c) => (c.to === 'www' && c.method === 'PATCH' ? 403 : null) });
   assert.equal((await w.change(1)).kind, 'refused');
+});
+
+test('what Google calls malformed is refused for good, not something to try again later', async () => {
+  const w = setup({ fail: (c) => (c.to === 'www' && c.method === 'PATCH' ? 400 : null) });
+  assert.equal((await w.change(1)).kind, 'bad');
+});
+
+test('undoing what Google refused for good is over at once, not "busy"', async () => {
+  for (const status of [400, 403]) {
+    const w = setup({ fail: (c) => (c.to === 'www' && c.method === 'PATCH' ? status : null) });
+    await w.change(1);
+    assert.equal((await w.undo(2, 1)).kind, 'gone');
+  }
+});
+
+test('no request of the service can hang for ever', async () => {
+  const w = setup();
+  await w.change(1);
+  assert.ok(w.calls.length > 3 && w.calls.every((c) => c.signal instanceof AbortSignal));
 });
 
 test('without the table nothing is changed', async () => {

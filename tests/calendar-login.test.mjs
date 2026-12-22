@@ -155,3 +155,11 @@ test('signing out while the login is being renewed stays signed out', async () =
   assert.deepEqual(await token, { ok: false, kind: 'signedOut' });
   assert.equal(w.kept.size, 0);
 });
+
+test('a phone that cannot keep the renewed login still uses it', async () => {
+  const w = setup();
+  await w.login().signIn('me@example.test', 'x');
+  w.later(HOUR);
+  w.kept.set = () => { throw new Error('full'); };
+  assert.deepEqual(await w.login().token(), { ok: true, token: 'access-2' });
+});

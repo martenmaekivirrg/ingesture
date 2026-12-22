@@ -1,4 +1,4 @@
-// Signing in to the calendar service in Settings, and its trial. Supabase is mocked.
+// Signing in to the calendar service in Settings, and changes that wait for a connection. Supabase is mocked.
 import { test, expect } from '@playwright/test';
 
 const SETTINGS = { owner: 'martenmaekivirrg', repo: 'm6nsa-vault', branch: 'main', token: 'test-token' };
@@ -6,29 +6,18 @@ const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers
 
 let asked;
 let password;
-let service;
+let offline;
 
 test.beforeEach(async ({ page }) => {
   asked = [];
   password = 'right';
-  let event = null;
-  let version = 0;
-  const before = new Map();
-  service = (path, a) => {
-    const old = event;
-    if (path === 'undo') event = before.get(a.of);
-    else if (a.kind === 'create') event = { id: 'test', title: a.title, start: a.start, end: a.end, gone: false };
-    else if (a.kind === 'move') event = { ...event, start: a.start, end: a.end };
-    else event = { id: 'test', gone: true };
-    before.set(a.id, old);
-    event = { ...event, etag: `"${++version}"` };
-    return { ok: true, event, took: 5 };
-  };
+  offline = false;
   await page.addInitScript((s) => localStorage.setItem('ingesture.settings', JSON.stringify(s)), SETTINGS);
   await page.route('https://api.github.com/**', (route) => route.fulfill({ status: 404, contentType: 'application/json', body: '{}' }));
   await page.route('https://zsyiccfbawwxebnysvzt.supabase.co/**', async (route) => {
     const url = new URL(route.request().url());
     const body = route.request().postDataJSON();
+    if (offline) { await route.abort('internetdisconnected'); return undefined; }
     asked.push({ path: url.pathname, body });
     const say = (status, json) => route.fulfill({ status, contentType: 'application/json', headers: CORS, body: JSON.stringify(json) });
     if (url.pathname === '/auth/v1/token') {
@@ -37,7 +26,7 @@ test.beforeEach(async ({ page }) => {
         : say(400, { error_code: 'invalid_credentials' });
     }
     if (url.pathname === '/auth/v1/logout') return route.fulfill({ status: 204, headers: CORS });
-    return say(200, service(url.pathname.split('/').at(-1), body));
+    return say(200, { ok: true, event: { id: 'gym' }, events: [{ id: 'gym' }], dayFile: 'none' });
   });
   await page.goto('/');
 });
@@ -82,22 +71,25 @@ test('a wrong password says so and he can try again', async ({ page }) => {
   await expect(page.locator('#calendar-status')).toHaveText('');
 });
 
-test('the trial shows the times and deletes its event', async ({ page }) => {
-  await openSettings(page);
-  await signIn(page);
-  await page.click('#calendar-try');
-  await expect(page.locator('#calendar-status')).toContainText('40 changes: half within', { timeout: 15000 });
-  await expect(page.locator('#calendar-status')).toContainText('Every undo gave the event back.');
-  await expect(page.locator('#calendar-try')).toBeEnabled();
-  expect(asked.at(-1).body.kind).toBe('delete');
-});
-
-test('signed out in the middle: the trial stops and Settings asks him to sign in', async ({ page }) => {
+// Nothing in the app makes a change yet (stage 4 does); this is the list it will use, in a real browser.
+test('a change made offline waits on the phone and goes out once there is a connection', async ({ page }) => {
   await openSettings(page);
   await signIn(page);
   await expect(page.locator('#calendar-who')).toHaveText('me@example.test');
-  await page.evaluate(() => localStorage.removeItem('ingesture.calendar'));
-  await page.click('#calendar-try');
-  await expect(page.locator('#calendar-status')).toContainText('signed out');
-  await expect(page.locator('#calendar-email')).toBeVisible();
+  const waiting = (work) => page.evaluate(`(async () => {
+    const [{ createWaiting }, { createCalendar }, { createLogin }] = await Promise.all(
+      ['queue', 'api', 'login'].map((n) => import(\`/lib/calendar-\${n}.mjs\`)));
+    const waiting = createWaiting({ calendar: createCalendar({ login: createLogin({ storage: localStorage }) }) });
+    return (${work})(waiting);
+  })()`);
+  const move = "{ id: 'n1', by: 'him', kind: 'move', calendar: 'schedule', event: 'gym', etag: 'x', start: 'a', end: 'b' }";
+  offline = true;
+  expect(await waiting(`(w) => w.change(${move})`)).toEqual({ ok: false, kind: 'network', waiting: true });
+  offline = false;
+  await page.reload(); // it is on the phone, not in the page
+  expect(await waiting('async (w) => (await w.list()).map((i) => i.id)')).toEqual(['n1']);
+  asked = [];
+  expect((await waiting('(w) => w.flush()')).map((d) => [d.id, d.answer.ok])).toEqual([['n1', true]]);
+  expect(asked.map((a) => a.body.id)).toEqual(['n1']);
+  expect(await waiting('(w) => w.list()')).toEqual([]);
 });

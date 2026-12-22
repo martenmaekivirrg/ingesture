@@ -26,6 +26,10 @@ https://martenmaekivirrg.github.io/ingesture/?tab=<ingest|schedule|ask>&focus=1#
 - The text is trimmed and cut at 2,000 characters (the status line says when). Empty text is ignored. A share from another app (`?shared=1`) wins over it.
 - The address is cleared at once, so a reload does not add the text again.
 
+## Changing the calendar
+
+The app can sign in (Settings → Google Calendar) to a small server function that changes Google Calendar in about a second: create, move, edit, delete and undo, for single events, whole blocks and repeating events. It changes only the version of an event you saw, does a repeated request once, and sends guests no email unless asked. Changes made offline wait on the phone. The sign-in is there; the screens that use it are not built yet.
+
 ## Sending from the widget
 
 The My Day widget on the phone sends without opening the app. Tap Ingest, Schedule or Ask, say or type the text, tap Send:

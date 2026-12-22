@@ -1,4 +1,6 @@
-// A pretend Google Calendar, a pretend table and real signed logins, shared by the calendar tests.
+// A pretend Google, a pretend table, a pretend vault and real signed logins, shared by the calendar tests.
+
+import { dayPath } from '../lib/schedule.mjs';
 
 export const APP = 'https://martenmaekivirrg.github.io';
 export const USER = '11111111-1111-4111-8111-111111111111';
@@ -27,6 +29,7 @@ export const envWith = (jwks) => ({
   GOOGLE_REFRESH_TOKEN: 'fake-refresh-token',
   SCHEDULE_CALENDAR_ID: SCHEDULE,
   CALENDAR_USER_ID: USER,
+  GITHUB_TOKEN: 'fake-github-token',
   SUPABASE_URL: 'https://project.example.test',
   SUPABASE_SECRET_KEYS: JSON.stringify({ default: 'sb_secret_fake' }),
   SUPABASE_JWKS: JSON.stringify(jwks),
@@ -53,11 +56,18 @@ function merge(old, patch) {
  * One `fetch` for everything the service talks to. `events`: `{ '<calendar>/<id>': event }`.
  * `loseReply(call)`: true when the change happens but its answer never arrives.
  * `fail(call)`: a status to answer with instead of doing it.
+ * `calendars`: his calendar list. `days`: `{ '2026-12-24': text }`, the day files in the vault.
+ * `slow(call)`: milliseconds before this call is answered.
+ * `meanwhile(files, n)`: called before the nth commit, to change the vault under the service's hands.
  */
-export function world({ events = {}, loseReply = () => false, fail = () => null } = {}) {
+export function world({ events = {}, calendars = [], tasks = [], days = {}, loseReply = () => false, fail = () => null, meanwhile = () => false, slow = () => 0 } = {}) {
   const google = new Map(Object.entries(events).map(([k, e]) => [k, { status: 'confirmed', etag: '"1"', ...e }]));
   const rows = new Map();
   const calls = [];
+  const files = new Map(Object.entries(days).map(([d, t]) => [dayPath(d), t]));
+  const commits = [];
+  let head = 1;
+  const goals = new Map(tasks.map((t) => [t.id, { status: 'needsAction', ...t }]));
   let version = 1;
   const stamp = (e) => ({ ...e, start: asGoogle(e.start), end: asGoogle(e.end), etag: `"${++version}"` });
 
@@ -66,19 +76,72 @@ export function world({ events = {}, loseReply = () => false, fail = () => null 
     const method = init.method ?? 'GET';
     const headers = Object.fromEntries(Object.entries(init.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
     const body = typeof init.body === 'string' && init.body.startsWith('{') ? JSON.parse(init.body) : init.body;
-    const call = { url: u, method, headers, body, to: u.hostname.split('.')[0] };
+    const call = { url: u, method, headers, body, signal: init.signal, to: u.hostname.split('.')[0], events: u.pathname.startsWith('/calendar/') };
     calls.push(call);
+    const wait = slow(call);
+    if (wait) await new Promise((done) => { setTimeout(done, wait); });
     const status = fail(call);
     if (status) return answer(status, { error: { message: 'upstream words fake-client-secret' } });
     const res = u.hostname === 'oauth2.googleapis.com' ? answer(200, { access_token: `access-${calls.length}`, expires_in: 3599 })
       : u.hostname === 'www.googleapis.com' ? calendar(call)
+        : u.hostname === 'tasks.googleapis.com' ? taskList(call)
+        : u.href === 'https://api.github.com/graphql' ? github(call)
         : u.hostname === 'project.example.test' ? table(call) : null;
     if (!res) throw new Error(`unexpected fetch ${method} ${url}`);
     if (loseReply(call)) throw new TypeError('network');
     return res;
   };
 
+  // The list of one calendar, as Google filters it. A sync token is 's<version>' of that moment.
+  function list(cal, params) {
+    const p = Object.fromEntries(params);
+    if (p.syncToken && (p.timeMin || p.timeMax || p.privateExtendedProperty)) return answer(400, {});
+    if (p.syncToken === 'lost') return answer(410, {});
+    const at = (t) => Date.parse(t.dateTime ?? `${t.date}T00:00:00Z`);
+    const items = [...google].filter(([k, e]) => k === `${cal}/${e.id}`).map(([, e]) => e).filter((e) => {
+      if (p.syncToken) return Number(e.etag.slice(1, -1)) > Number(p.syncToken.slice(1)) && !(p.singleEvents === 'true' && e.recurrence);
+      if (p.iCalUID) return e.iCalUID === p.iCalUID;
+      if (e.status === 'cancelled' || (p.singleEvents === 'true' && e.recurrence)) return false;
+      if (p.privateExtendedProperty && e.extendedProperties?.private?.ingesture !== '1') return false;
+      return (!p.timeMax || at(e.start) < Date.parse(p.timeMax)) && (!p.timeMin || at(e.end) > Date.parse(p.timeMin));
+    });
+    // Two to a page, so that a reader who forgets the next page is found out.
+    const from = Number(p.pageToken ?? 0);
+    const more = from + 2 < items.length;
+    return answer(200, { items: items.slice(from, from + 2), ...(more ? { nextPageToken: String(from + 2) } : { nextSyncToken: `s${version}` }) });
+  }
+
+  function taskList({ url, method, body }) {
+    if (url.pathname === '/tasks/v1/users/@me/lists') return answer(200, { items: [{ id: 'other', title: 'Shopping' }, ...(tasks.length ? [{ id: 'goals', title: 'Goals' }] : [])] });
+    const id = url.pathname.match(/^\/tasks\/v1\/lists\/goals\/tasks(?:\/([^/]+))?$/)?.[1];
+    if (method === 'GET') return answer(200, { items: [...goals.values()] });
+    if (!goals.has(id)) return answer(404, {});
+    goals.set(id, { ...goals.get(id), ...body });
+    return answer(200, goals.get(id));
+  }
+
+  // GitHub's GraphQL: reads files at the head of main, and commits several at once on that head only.
+  function github({ headers, body: { query, variables } }) {
+    if (headers.authorization !== 'Bearer fake-github-token') return answer(401, {});
+    if (!query.startsWith('mutation')) {
+      const found = Object.entries(variables).filter(([k]) => /^f\d+$/.test(k)).map(([k, path]) => {
+        const text = files.get(path.replace(/^main:/, ''));
+        return [k, text === undefined ? null : { text, isTruncated: false }];
+      });
+      return answer(200, { data: { repository: { ref: { target: { oid: `head${head}` } }, ...Object.fromEntries(found) } } });
+    }
+    const { input } = variables;
+    if (meanwhile(files, commits.length + 1)) head += 1;
+    if (input.expectedHeadOid !== `head${head}`) return answer(200, { data: { createCommitOnBranch: null }, errors: [{ type: 'STALE_DATA' }] });
+    for (const { path, contents } of input.fileChanges.additions ?? []) files.set(path, new TextDecoder().decode(Uint8Array.from(atob(contents), (c) => c.charCodeAt(0))));
+    for (const { path } of input.fileChanges.deletions ?? []) files.delete(path);
+    commits.push(input);
+    head += 1;
+    return answer(200, { data: { createCommitOnBranch: { commit: { oid: `head${head}` } } } });
+  }
+
   function calendar({ url, method, headers, body }) {
+    if (url.pathname === '/calendar/v3/users/me/calendarList') return answer(200, { items: calendars });
     const m = url.pathname.match(/^\/calendar\/v3\/calendars\/([^/]+)\/events(?:\/([^/]+))?$/);
     const cal = decodeURIComponent(m[1]);
     const key = `${cal}/${decodeURIComponent(m[2] ?? body?.id ?? '')}`;
@@ -88,6 +151,7 @@ export function world({ events = {}, loseReply = () => false, fail = () => null 
       google.set(key, stamp({ status: 'confirmed', ...body }));
       return answer(200, google.get(key));
     }
+    if (method === 'GET' && !m[2]) return list(cal, url.searchParams);
     if (!old) return answer(404, {});
     if (method === 'GET') return answer(200, old);
     if (headers['if-match'] && headers['if-match'] !== old.etag) return answer(412, {});
@@ -116,7 +180,9 @@ export function world({ events = {}, loseReply = () => false, fail = () => null 
   }
 
   return {
-    fetchFn, calls, rows, google,
+    fetchFn, calls, rows, google, goals, commits,
+    day: (d) => files.get(dayPath(d)),
+    putDay: (d, text) => { files.set(dayPath(d), text); head += 1; },
     writes: () => calls.filter((c) => c.to === 'www' && c.method !== 'GET'),
     event: (id, cal = SCHEDULE) => google.get(`${cal}/${id}`),
   };

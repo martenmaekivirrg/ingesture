@@ -5,7 +5,7 @@ import { bundleFiles } from '../scripts/calendar-files.mjs';
 const files = Object.fromEntries(bundleFiles().map((f) => [f.name, f.content]));
 
 test('the calendar bundle holds exactly its files', () => {
-  assert.deepEqual(Object.keys(files).sort(), ['actions.mjs', 'capture.mjs', 'google.mjs', 'handler.mjs', 'index.ts', 'login.mjs', 'store.mjs']);
+  assert.deepEqual(Object.keys(files).sort(), ['actions.mjs', 'asked.mjs', 'capture.mjs', 'dayfile.mjs', 'days.mjs', 'event.mjs', 'google.mjs', 'handler.mjs', 'index.ts', 'login.mjs', 'read.mjs', 'schedule.mjs', 'store.mjs', 'vault.mjs']);
 });
 
 test('every import in it is a file of the bundle', () => {
@@ -22,4 +22,5 @@ test('every import in it is a file of the bundle', () => {
 test('the function keeps the Google login between requests', () => {
   assert.match(files['index.ts'], /^const keep = \{\};$/m);
   assert.match(files['index.ts'], /Deno\.serve/);
+  assert.match(files['index.ts'], /EdgeRuntime\.waitUntil/); // the day files are written after the answer
 });

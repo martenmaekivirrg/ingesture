@@ -12,6 +12,11 @@ test('a change goes to the service with his login, and its answer comes back', a
   await calendar.undo({ id: 'y', of: 'x' });
   assert.match(calls[0].url, /\/functions\/v1\/ingesture-calendar\/change$/);
   assert.match(calls[1].url, /\/ingesture-calendar\/undo$/);
+  await calendar.read({ from: '2026-12-24', to: '2026-12-25' });
+  await calendar.tasks();
+  await calendar.task({ id: 't', done: true });
+  assert.deepEqual(calls.slice(2).map((c) => c.url.split('/').at(-1)), ['read', 'tasks', 'task']);
+  assert.equal(calls[3].body, '{}');
   assert.equal(calls[0].method, 'POST');
   assert.equal(calls[0].headers.Authorization, 'Bearer t1');
   assert.deepEqual(JSON.parse(calls[1].body), { id: 'y', of: 'x' });
