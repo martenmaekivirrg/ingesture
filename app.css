@@ -63,11 +63,11 @@ select { padding: 0 0.3rem 0 0.6rem; background: var(--film); text-align: left; 
 
 .app { height: 100dvh; max-width: 30rem; margin: 0 auto; display: flex; flex-direction: column; background: var(--film); overflow: hidden; position: relative; isolation: isolate; padding-top: env(safe-area-inset-top); }
 .app::before { content: ""; position: absolute; z-index: -1; inset: 0; background: var(--grain); opacity: var(--grit); pointer-events: none; }
-.place { flex: 1 1 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+.place { flex: 1 1 0; min-height: 25dvh; overflow: hidden; display: flex; flex-direction: column; }
 .roll { flex: 1 1 0; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: var(--rule) transparent; }
 
 /* ---------- Header: what is now, what is next, what matters ---------- */
-.top { flex: none; padding: 0.75rem 1rem 0.6rem; }
+.top { flex: 0 1 auto; min-height: 0; padding: 0.75rem 1rem 0.6rem; overflow: hidden auto; } /* it scrolls before it takes the day's last quarter */
 .bar { display: flex; align-items: center; gap: 0.25rem; min-height: 1.5rem; font-weight: 600; }
 .lead { flex: 1; }
 .today { font-weight: 400; color: var(--soft); }
@@ -79,6 +79,9 @@ select { padding: 0 0.3rem 0 0.6rem; background: var(--film); text-align: left; 
 .says h1 { font-size: 1.625rem; line-height: 1.05; font-weight: 700; letter-spacing: -0.01em; text-wrap: balance; overflow-wrap: anywhere; }
 .says p { margin-top: 0.2rem; line-height: 1.3; }
 .arrows { display: flex; margin-right: -0.65rem; }
+.says .text-btn { margin: -0.75rem 0; text-align: left; } /* 44 px to press, and the lines stay where they are */
+.says h1 .text-btn { font-weight: inherit; }
+[data-view="year"] .says h1 { font-size: 1.375rem; white-space: nowrap; } /* beside four figures, on a narrow phone too */
 .agenda, .evening { margin-top: 0.7rem; background: var(--tissue); border-radius: var(--round); }
 .agenda > button { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; width: 100%; min-height: 44px; padding: 0 0.6rem 0 0.9rem; font-weight: 600; line-height: 1.25; }
 .agenda .icon { color: var(--soft); }
@@ -129,19 +132,42 @@ select { padding: 0 0.3rem 0 0.6rem; background: var(--film); text-align: left; 
 .block > .two { margin-top: 0.35rem; }
 .block > .two > * { padding-inline: 0.6rem; }
 #quick-time { width: 5.4rem; padding-right: 0; }
-/* A narrow phone: the same five on one row. */
-@media (max-width: 380px) {
+.block > .two > :not([hidden]) ~ #block-skip { margin-inline: 0.25rem; } /* a little apart: a thumb that slips must not take the block out */
+/* Five on one row, on a narrow phone too. */
+@media (max-width: 430px) {
   .block > .two { gap: 0.25rem; }
   .block > .two > * { padding-inline: 0.35rem; }
   #quick-time { width: 4.5rem; padding-right: 0; }
 }
+@media (max-width: 380px) {
+  .block > .two > * { padding-inline: 0.1rem; }
+  .block > .two:has(> #quick-time:not([hidden])) > button { flex-grow: 1; } /* what room is left goes round the words */
+  #quick-time { width: 4.1rem; padding: 0 0 0 0.25rem; }
+}
 .about { padding: 0.15rem 0 0.35rem; }
-.move-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: end; gap: 0.2rem 0.4rem; margin-top: 0.35rem; }
+.block-text { max-width: 34em; white-space: pre-line; overflow-wrap: anywhere; }
+.move-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 0.2rem 0.4rem; margin-top: 0.35rem; scroll-margin-bottom: 1rem; }
 .move-form label { grid-row: 1; font-size: 0.9375rem; color: var(--soft); white-space: nowrap; }
-.move-form select, .move-form input, .move-form .do { grid-row: 2; }
-.move-form select, .move-form input { width: 100%; min-width: 0; min-height: 2.875rem; padding: 0 0.5rem; background: var(--film); border: 1.5px solid var(--rule); border-radius: var(--round); }
-.move-form [aria-invalid="true"] { border-color: var(--bad); }
-.move-form .error { grid-column: 1 / -1; }
+.move-form select, .move-form input { grid-row: 2; }
+.move-form select, .move-form input { width: 100%; min-width: 0; min-height: 2.875rem; padding: 0 0.5rem; background: var(--film); border: 1.5px solid var(--soft); border-radius: var(--round); }
+/* With an end the three times no longer fit beside each other; a whole day has none. */
+.move-form:not([data-fields="end"]) :is([for="move-end"], #move-end), .move-form[data-fields="day"] :is(#move-start-label, #move-start) { display: none; }
+.move-form:is([data-fields="end"], [data-fields="day"]) :is(#move-day-label, #move-day, #move-date) { grid-column: 1 / -1; }
+.move-form[data-fields="end"] :is(#move-start-label, [for="move-end"]) { grid-row: 3; margin-top: 0.5rem; }
+.move-form[data-fields="end"] :is(#move-start, #move-end) { grid-row: 4; }
+.move-form [aria-invalid="true"], .event-form [aria-invalid="true"] { border-color: var(--bad); }
+.event-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem 0.4rem; margin-top: 0.35rem; scroll-margin-bottom: 1rem; }
+.place:has(#edit-home > .event-form) #new-event { display: none; } /* it would take the form away */
+.event-form:not([data-kind="edit"]) { margin-block: 0.9rem 0.5rem; }
+.event-form > * { grid-column: 1 / -1; }
+.event-form .half { grid-column: auto; }
+.event-form[data-kind="new"] .words, .event-form[data-kind="edit"] .half { display: none; }
+.event-form label { font-size: 0.9375rem; color: var(--soft); }
+.event-form :is(input, textarea) { display: block; width: 100%; min-width: 0; min-height: 2.875rem; margin-top: 0.2rem; padding: 0 0.6rem; background: var(--film); border: 1.5px solid var(--soft); border-radius: var(--round); font-size: 1.0625rem; color: var(--ink); }
+.event-form textarea { max-height: 12rem; padding-block: 0.6rem; line-height: 1.4; resize: none; field-sizing: content; }
+.event-form .error:empty { display: none; }
+.move-form > :is(.error, .two) { grid-column: 1 / -1; }
+.move-form > .two { margin-top: 0.3rem; }
 
 /* Under the day */
 .fold > summary, .add-goal > summary, .review > summary { display: flex; align-items: center; justify-content: space-between; min-height: 44px; cursor: pointer; list-style: none; font-weight: 600; }
@@ -157,9 +183,10 @@ summary::-webkit-details-marker { display: none; }
 .replan { margin-top: 0.25rem; font-weight: 400; color: var(--soft); }
 
 /* ---------- The week: the same blocks from further away, then one line per day ---------- */
-.hand { display: grid; grid-template-columns: repeat(7, minmax(44px, 1fr)); padding: 0 0.5rem; height: clamp(8rem, 28dvh, 18rem); }
+#week-view { --strips: clamp(8rem, 28dvh, 18rem); } /* they stay at the top (below) */
+.hand { display: grid; grid-template-columns: repeat(7, minmax(44px, 1fr)); padding: 0 0.5rem; height: var(--strips); }
 .ray { display: flex; flex-direction: column; align-items: center; min-width: 44px; font-weight: 600; }
-.ray span { padding: 0.3rem 0; width: 2.5rem; line-height: 1.15; text-align: center; border-radius: 0.5rem; margin-bottom: 0.3rem; }
+.ray span { padding: 0.3rem 0; width: 2.5rem; max-width: 100%; line-height: 1.15; text-align: center; border-radius: 0.5rem; margin-bottom: 0.3rem; }
 .ray small { display: block; font-weight: 400; font-size: 0.9375rem; }
 .ray[data-today="true"] span { background: var(--bone); color: var(--film); }
 .ray[aria-pressed="true"] { outline: 1.5px solid var(--soft); outline-offset: -1px; border-radius: 0.6rem; }
@@ -171,11 +198,98 @@ summary::-webkit-details-marker { display: none; }
 .ray .at { left: 4%; right: 4%; height: 2px; background: var(--now); border-radius: 0; }
 .week-focus { padding-top: 0.4rem; line-height: 1.35; }
 .week-focus:empty { display: none; }
+#week-missing { padding: 0.6rem 1rem 0; }
 .days { padding: 0.5rem 1rem 1rem; }
 .week-day + .week-day { border-top: 1px solid var(--rule); }
 .line[aria-expanded] { display: grid; grid-template-columns: 3.75rem minmax(0, 1fr) auto; align-items: center; gap: 0.5rem; width: 100%; min-height: 44px; padding: 0.3rem 0; line-height: 1.25; }
 .line b { font-weight: 600; } .line .icon { color: var(--soft); }
 .week-day .day { padding-bottom: 0.6rem; }
+
+/* ---------- The month: the week's columns, one row for each week ---------- */
+.month { position: sticky; top: 0; z-index: 2; background: var(--film); display: grid; grid-template-columns: repeat(7, minmax(44px, 1fr)); padding: 0 0.5rem 0.5rem; border-bottom: 1px solid var(--rule); }
+.wd b, .ray b { font-weight: inherit; }
+.month .wd { text-align: center; color: var(--soft); font-size: 0.9375rem; line-height: 1.6; }
+.cell { display: grid; grid-template-rows: auto 1fr; justify-items: center; min-width: 0; height: clamp(3.4rem, 9dvh, 4.6rem); padding-bottom: 0.25rem; }
+.month.small .cell { height: max(44px, 2.75rem); } /* a day is open under it: room for its blocks */
+.cell .num { min-width: 1.75rem; line-height: 1.4rem; text-align: center; border-radius: 0.5rem; font-weight: 600; }
+.cell.other { color: var(--soft); } .cell.other .num { font-weight: 400; }
+.cell[data-today="true"] .num { background: var(--bone); color: var(--film); }
+.cell[aria-pressed="true"] { outline: 1.5px solid var(--soft); outline-offset: -1px; border-radius: 0.6rem; }
+.cell:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.cell.due .num { text-decoration: underline; text-decoration-thickness: 3px; text-underline-offset: 0.14em; } /* above the strip, which would cover it */
+.cell i { position: relative; width: 62%; background: linear-gradient(90deg, transparent 8%, var(--tissue) 50%, transparent 92%); }
+.cell u { position: absolute; left: 22%; right: 22%; border-radius: 2px; background: var(--bone); }
+.cell .event { left: 8%; right: 8%; border-radius: 1px; }
+.cell .done { background: color-mix(in srgb, var(--bone) 32%, transparent); }
+.under-month { padding: 0.25rem 1rem 1rem; }
+.under-month h2 { font-size: 1.0625rem; font-weight: 600; padding: 0.6rem 0 0.2rem; }
+.stands button { display: grid; grid-template-columns: 3.75rem minmax(0, 1fr) auto; gap: 0.5rem; align-items: center; width: 100%; min-height: 44px; padding: 0.3rem 0; line-height: 1.25; }
+.stands b { font-weight: 600; } .stands span { overflow-wrap: anywhere; }
+.stands li + li { border-top: 1px solid var(--rule); }
+.under-month > .quiet { padding-top: 0.6rem; }
+.under-month .fold > summary { color: var(--soft); }
+
+/* ---------- The year: one spine, a bone for each week; the busier, the wider ---------- */
+.year-view:not([hidden]) { display: flex; flex-direction: column; }
+.year-view > .quiet { padding: 0 1rem 0.4rem; }
+.year { flex: 1 0 auto; padding: 0.25rem 1rem 0.5rem; display: flex; flex-direction: column; }
+.mo { flex: var(--weeks) 0 auto; display: grid; grid-template-columns: 2.875rem 7.5rem minmax(0, 1fr); gap: 0.625rem; width: 100%; min-height: max(44px, calc(var(--weeks) * 11px)); }
+.mo + .mo { border-top: 1px solid var(--rule); }
+.mo b { font-weight: 600; line-height: 1.5; }
+.mo[aria-current] b { font-weight: 700; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 0.2em; }
+.weeks { display: flex; flex-direction: column; gap: 2px; padding: 2px 0; background: linear-gradient(90deg, transparent, var(--tissue) 50%, transparent); }
+.weeks i { flex: 1; align-self: center; border-radius: 3px; background: linear-gradient(90deg, var(--bone), color-mix(in srgb, var(--bone) 35%, transparent), var(--bone)); }
+.weeks .past { background: color-mix(in srgb, var(--bone) 65%, transparent); } /* 3:1 in every theme: their width is still to be read */
+.weeks .is { position: relative; background: var(--bone); box-shadow: 0 0 0 2px var(--film), 0 0 0 4px var(--ink); }
+.dues { align-self: center; min-width: 0; padding: 0.1rem 0; line-height: 1.25; font-size: 0.9375rem; }
+.dues span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } /* one line each, so the bones stay as high in every month */
+
+/* ---------- Taking hold of a block (drag.mjs) ---------- */
+.place { position: relative; }
+.top-row { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.grab, .stretch { position: absolute; left: 3.5rem; width: var(--bw, 68px); }
+#day-view .grab, .stretch { touch-action: none; } /* only there it is lifted at once: elsewhere a swipe over it scrolls */
+.grab { top: -0.5rem; bottom: 0.4rem; cursor: grab; border-radius: 0.35rem; }
+.top-row:has(.stretch) { padding-bottom: 1.25rem; }
+.top-row:has(.stretch) .grab { bottom: 2.4rem; }
+.stretch { bottom: -0.35rem; height: 44px; display: grid; place-items: center; cursor: ns-resize; border-radius: 0.35rem; }
+.stretch::before, .ghost.end::after { content: ""; width: 2.25rem; height: 4px; border-radius: 2px; background: var(--soft); }
+
+/* The bone itself can be taken too: the same bar, on it. */
+.grab::after { content: ""; position: absolute; left: calc(50% - 1.125rem); top: calc(50% + 0.45rem - 2px); width: 2.25rem; height: 4px; border-radius: 2px; background: var(--film); } /* in the middle of the bone, not of what he can take hold of */
+.top-row:has(.stretch) .grab::after { top: calc(50% + 0.825rem - 2px); }
+.grab[data-plain="true"]::after { display: none; }
+
+/* While it is held: one line each in the header, so that it keeps its height, and its number its place */
+.dragging .top { display: flex; flex-direction: column; justify-content: flex-end; }
+.dragging { user-select: none; -webkit-user-select: none; }
+.dragging .lead { min-width: 0; }
+.dragging .lead, .dragging .says h1, .dragging .says p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dragging .says h1 { padding-bottom: 0.15em; margin-bottom: -0.15em; } /* or the g of a title is cut */
+.dragging .arrows { display: none; }
+.dragging .roll { overflow-anchor: none; }
+/* A line for each quarter hour, and a longer, brighter one for the full hour. */
+.opened .air { min-height: 0; align-items: start; background: repeating-linear-gradient(180deg, var(--soft) 0 1px, transparent 1px 48px) no-repeat 3.5rem calc(var(--hour) - 48px) / 100px calc(100% + 48px), repeating-linear-gradient(180deg, var(--rule) 0 1px, transparent 1px 12px) no-repeat 3.5rem calc(var(--hour) - 48px) / 68px calc(100% + 48px); }
+.opened .air .time { grid-column: 1; line-height: 1; }
+.under .bone { opacity: 0.4; }
+.under .title { text-decoration: underline; text-decoration-color: var(--soft); text-underline-offset: 0.25em; }
+.ghost { position: absolute; z-index: 5; pointer-events: none; --bw: 68px; background: var(--tissue); border-radius: var(--round); box-shadow: 0 0 0 0.5rem var(--tissue), 0 0 0 calc(0.5rem + 1.5px) var(--bone); }
+.ghost .row { grid-template-columns: 2.875rem var(--bw); }
+.ghost .time { font-weight: 700; }
+.ghost.end { padding-bottom: 0.4rem; }
+.ghost.end::after { position: absolute; left: calc(3.5rem + 34px - 1.125rem); top: calc(var(--end) + 5px); }
+
+/* Over the week and the month only the bone, above the finger: the days stay visible */
+.ghost.day { position: fixed; width: auto; padding: 0.25rem 0.5rem; transform: translate(-50%, calc(-100% - 1.75rem)); box-shadow: 0 0 0 1.5px var(--bone); }
+.away { opacity: 0.25; }
+.hand { position: sticky; top: 0; z-index: 2; background: var(--film); }
+.loose > :is(.hand, .month), #month-view:has(:is(.event-form, .move-form):focus-within) > .month { position: relative; } /* they would take most of the view (schedule-tab.mjs), or the room of the form while he types */
+#month-view:has(:is(.event-form, .move-form):focus-within) { scroll-padding-top: 0 !important; }
+.hand::before, .month::before { content: ""; position: absolute; z-index: -1; inset: 0; background: var(--grain); opacity: var(--grit); pointer-events: none; } /* the film's own, as behind the rest */
+.ray.over span, .cell.over .num { background: var(--bone); color: var(--film); }
+.dragging :is(.ray, .cell)[data-today="true"]:not(.over) > :is(span, .num) { background: none; color: inherit; box-shadow: inset 0 0 0 1.5px var(--bone); }
+.ray.over i, .cell.over i { box-shadow: 0 0 0 1.5px var(--bone); border-radius: 0.5rem; }
+.line.over { width: calc(100% + 1rem); margin-inline: -0.5rem; padding-inline: 0.5rem; background: var(--tissue); border-radius: var(--round); box-shadow: 0 0 0 1.5px var(--bone); }
 
 /* ---------- Goals ---------- */
 .goals-view { padding: 0 1rem 1rem; }
@@ -346,6 +460,15 @@ summary::-webkit-details-marker { display: none; }
 .strip:has(#status:empty) { min-height: 0; height: 0; padding: 0; border: 0; overflow: hidden; }
 .strip[data-kind="error"] p { color: var(--bad); }
 .strip .plain { min-height: 44px; }
+.choices { flex: none; display: flex; gap: 0.4rem; }
+.strip:has(.choices:not([hidden])) { flex-wrap: wrap; padding-bottom: 0.4rem; } /* the question above its answers */
+.strip:has(.choices:not([hidden])) p { flex-basis: 100%; }
+/* What was refused while he was away: each line stays until he taps it. */
+.refusals { max-height: 40dvh; overflow-y: auto; }
+.refusals button { display: flex; align-items: center; gap: 0.75rem; width: 100%; min-height: 44px; padding: 0.35rem 1rem; background: var(--desk); border-top: 1px solid var(--rule); color: var(--bad); font-weight: 600; line-height: 1.25; }
+.refusals button:focus-visible { outline-offset: -2px; }
+.refusals span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.refusals b { color: var(--ink); text-decoration: underline; text-decoration-color: var(--soft); text-underline-offset: 0.25em; }
 #strip-home:has(.strip #status:not(:empty)) + .nav { border-top: 0; }
 
 .write { flex: none; padding: 0.4rem 1rem max(0.65rem, env(safe-area-inset-bottom)); }
@@ -360,6 +483,30 @@ summary::-webkit-details-marker { display: none; }
 .photo-panel img { width: 5rem; height: 6.5rem; object-fit: cover; border-radius: 0.5rem; border: 1px solid var(--rule); }
 .file-list li { overflow-wrap: anywhere; } .file-list span { color: var(--soft); }
 
+/* ---------- Large text on a narrow phone ----------
+   Counted in rem, so it is about how much text fits, not about the width in px: at 200 % a phone has 11 to 13. */
+.top, .hand, .month, .days, .year, .day, .block-page { container-type: inline-size; }
+@container (max-width: 18rem) {
+  .bar { flex-wrap: wrap; }
+  .today { order: 1; flex: 1 0 100%; font-size: 0.9375rem; } /* on one line at 200 % */
+  .main { flex-wrap: wrap; row-gap: 0.2rem; }
+  .arrows { margin-left: auto; }
+  .says { order: 1; flex: 1 0 100%; }
+  .says h1 { font-size: min(1.625rem, 11vw); }
+  .says h1 .text-btn { white-space: nowrap; }
+  [data-view="day"] .says h1 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.2; overflow: hidden; }
+  .mo { grid-template-columns: 2.875rem minmax(4rem, 7.5rem); }
+  .dues { grid-column: 1 / -1; }
+  .on { --bw: 68px; }
+  .line[aria-expanded] { grid-template-columns: minmax(0, 1fr) auto; }
+  .line .names { grid-area: 2 / 1 / auto / -1; }
+  .big { flex-direction: column; align-items: flex-start; }
+  .big .bone { width: 4rem; }
+}
+@container (max-width: 16rem) {
+  .wd b, .ray b { display: none; } /* one letter for a weekday */
+}
+
 /* ---------- Footer: how far out, what to say, what is next ---------- */
 .nav { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr); gap: 0.5rem; padding: 0.5rem 0.75rem max(0.65rem, env(safe-area-inset-bottom)); background: var(--desk); border-top: 1px solid var(--rule); }
 .nav button { min-height: 3.25rem; padding: 0.25rem 0.2rem; display: flex; align-items: center; justify-content: center; font-size: 0.9375rem; font-weight: 600; line-height: 1.15; text-align: center; border-radius: var(--round); background: var(--mine); }
@@ -373,6 +520,7 @@ summary::-webkit-details-marker { display: none; }
 .settings { width: min(28rem, calc(100vw - 2rem)); border: 1px solid var(--rule); border-radius: 1.25rem; background: var(--desk); color: var(--ink); padding: 1.25rem; }
 .settings-part { margin-top: 1.5rem; padding-top: 1.25rem; border-top: 1px solid var(--rule); }
 .settings-part h3 { font-size: 1.125rem; font-weight: 700; }
+.settings-part h3:focus { outline: none; } /* it gets the focus to be read, it is not a control */
 .settings::backdrop { background: color-mix(in srgb, var(--film) 75%, transparent); }
 .settings h2 { font-size: 1.375rem; font-weight: 700; }
 .settings label { display: block; margin-top: 0.75rem; font-weight: 600; }
@@ -382,6 +530,11 @@ summary::-webkit-details-marker { display: none; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1.25rem; }
 
 /* The keyboard is open: what he types comes first. */
+@media (max-height: 520px) {
+  .app:has(.event-form:focus-within) :is(.nav, .bar, .agenda, .edge) { display: none; } /* the button has the focus while it is pressed: nothing may jump then */
+  .app:has(.event-form:focus-within) .huge { font-size: 2.5rem; }
+  .app:has(.event-form:focus-within) .says h1 { font-size: 1.25rem; }
+}
 @media (max-height: 430px) {
   .app:has(input:focus) :is(.nav, .edge), .app[data-sheet="half"] :is(.top, .place) { display: none; }
   .app[data-sheet="half"] .sheet { flex: 1; }

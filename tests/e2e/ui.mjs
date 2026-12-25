@@ -21,7 +21,8 @@ export async function moveTo(page, day, time) {
     if (await page.locator('#quick-time').isVisible()) await page.selectOption('#quick-time', 'other');
     else await page.click('#quick-move');
   }
-  await page.selectOption('#move-day', day);
+  if (await page.locator('#move-date').isVisible()) await page.fill('#move-date', day);
+  else await page.selectOption('#move-day', day);
   if (time !== undefined) await page.fill('#move-start', time);
   await page.click('#move-send');
 }
@@ -58,3 +59,32 @@ export async function say(page, text) {
 
 /** A message in the conversation. */
 export const message = (page, text) => page.locator('#talk > li', { hasText: text });
+
+/** The month, from the day or from the week. */
+export async function openMonth(page) {
+  if (await page.locator('#week-view').isHidden()) await openWeek(page);
+  await page.click('#subline button');
+  await expect(page.locator('#month-view')).toBeVisible();
+}
+
+/** The year, from the day, the week or the month. */
+export async function openYear(page) {
+  if (await page.locator('#month-view').isHidden()) await openMonth(page);
+  await page.click('#headline button');
+  await expect(page.locator('#year-view')).toBeVisible();
+}
+
+/** Signs in to the calendar in Settings, whatever view is open, and closes Settings. */
+export async function signIn(page) {
+  await page.locator('#open-settings').dispatchEvent('click'); // its button is on the day only; a rejected token opens it anywhere
+  await page.fill('#calendar-email', 'me@example.test');
+  await page.fill('#calendar-password', 'right');
+  await page.click('#calendar-sign-in');
+  await expect(page.locator('#calendar-sign-out')).toBeVisible();
+  await page.click('#close-settings');
+}
+
+/** The phone's own text size, in per cent; call it before the page opens. */
+export const textSize = (page, percent) => page.addInitScript((p) => {
+  addEventListener('DOMContentLoaded', () => { document.documentElement.style.fontSize = `${p}%`; });
+}, percent);

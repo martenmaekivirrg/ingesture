@@ -9,6 +9,8 @@
 
 import { getFile, putFile } from './lib/github.mjs';
 import { utf8ToBase64 } from './lib/capture.mjs';
+import { later } from './lib/day.mjs';
+import { dayName } from './day-files.mjs';
 import { parseSplit, prefillSets, logWorkout, parseWeight } from './lib/gym.mjs';
 import { startingDraft, sessionOrder, moveName, lastSets, exerciseSuggestions, checkName, weightText } from './lib/session.mjs';
 import { KINDS as CARDIO_KINDS, kindOf, parseCardioNote, parseDuration, formatDuration, pace, logCardio, recentCardio } from './lib/cardio.mjs';
@@ -138,6 +140,7 @@ const gymKind = {
   name: 'gym',
   match: (item) => item.routine === 'gym' && !!item.split,
   key: (day, item) => workoutKey(day, item.split),
+  begun: ({ sets }) => Object.values(sets).some((list) => list.some((s) => s.done)),
   async render(ctx) {
     const { body, foot, item, day } = ctx;
     const path = splitPath(item.split);
@@ -411,6 +414,7 @@ const cardioKind = {
   name: 'cardio',
   match: (item) => item.routine === 'running-cardio',
   key: (day, item) => cardioKey(day, item.id),
+  begun: ({ km, time, effort }) => !!(km || time || effort),
   async render(ctx) {
     const { body, foot, item, day } = ctx;
     body.append(h('p', { class: 'sheet-note', text: 'Loading…' }));
@@ -523,6 +527,7 @@ const PENDING = [
 
 // ---------- the panel ----------
 
+
 /** A block with a logger always has more to show than fits in the list. */
 export const hasLogger = (item) => KINDS.some((k) => k.match(item));
 
@@ -535,16 +540,19 @@ export function createBlockSheet(deps) {
   const panel = $('block');
   const park = $('block-park');
   const el = {
-    about: $('block-about'), row: $('block-do'), time: $('quick-time'), quick: $('quick-move'), tomorrow: $('quick-tomorrow'),
+    about: $('block-about'), text: $('block-text'), row: $('block-do'), time: $('quick-time'), quick: $('quick-move'), tomorrow: $('quick-tomorrow'),
     back: $('block-back'), skip: $('block-skip'), did: $('block-did'), reason: $('skip-reason'),
-    move: $('move-form'), moveDay: $('move-day'), moveStart: $('move-start'), moveStartLabel: $('move-start-label'), moveError: $('move-error'),
+    move: $('move-form'), moveDay: $('move-day'), moveDate: $('move-date'), moveDayLabel: $('move-day-label'), moveCancel: $('move-cancel'), moveStart: $('move-start'), moveStartLabel: $('move-start-label'), moveEnd: $('move-end'), moveError: $('move-error'),
+    guests: $('move-guests'), mail: $('move-mail'), edit: $('block-edit'), editHome: $('edit-home'),
     body: panel.querySelector('.sheet-body'), foot: panel.querySelector('.sheet-foot'),
   };
   let shown = null;    // the key of the block in the panel
   let can = {};        // what he can do with it now, see show()
   let opened = 0;      // only the newest block may draw its body
   let form = false;    // the full form (any day, any time) instead of the quick row
+  let editing = false; // the form with its words is open
   let timeTouched = false;
+  let endTouched = false; // until then the end follows the start
 
   function drawActions() {
     const { move, times = [] } = can;
@@ -566,72 +574,135 @@ export function createBlockSheet(deps) {
     el.back.hidden = !can.onBack;
     el.back.textContent = can.backLabel ?? 'Put it back';
     el.skip.hidden = !can.onSkip;
+    el.skip.textContent = can.skipLabel ?? 'Skip';
+    el.guests.hidden = !can.guests;
     el.did.hidden = !can.onDid;
-    const open = form && !!move;
+    el.edit.hidden = !can.edit;
+    const open = form && !!move && !editing;
     el.move.hidden = !open;
-    el.row.hidden = open || [...el.row.children].every((c) => c.hidden);
+    el.row.hidden = open || editing || [...el.row.children].every((c) => c.hidden);
     el.reason.hidden = !can.onReason;
     if (can.onReason && document.activeElement !== el.reason) el.reason.value = can.reason ?? '';
   }
 
   // The suggested time is for the suggested day; on another day the routine picks one unless he does.
-  const clearError = () => { el.moveError.textContent = ''; el.moveStart.removeAttribute('aria-invalid'); };
-  const labelStart = () => { el.moveStartLabel.textContent = el.moveDay.value === can.move.today ? 'Start' : 'Start (optional)'; };
+  const clearError = () => { el.moveError.textContent = ''; for (const f of [el.moveDay, el.moveDate, el.moveStart, el.moveEnd]) f.removeAttribute('aria-invalid'); };
+  const labelStart = () => { el.moveStartLabel.textContent = can.move.keeps || el.moveDay.value === can.move.today ? 'Start' : 'Start (optional)'; };
+  // The routine plans two weeks ahead, so then he chooses one of `days`; Google takes any day.
+  const dayField = () => (can.move.days ? el.moveDay : el.moveDate);
+  // A date field has no weekday of its own.
+  const labelDay = () => { el.moveDayLabel.textContent = can.move.days || !el.moveDate.value ? 'Day' : `Day: ${dayName(el.moveDate.value, can.move.today)}`; };
+  const setEnd = () => { el.moveEnd.value = later(el.moveStart.value, can.move.long); };
   function openForm() {
     const { move } = can;
     form = true;
-    timeTouched = false;
+    timeTouched = endTouched = false;
+    el.move.dataset.fields = move.whole ? 'day' : move.long ? 'end' : '';
     clearError();
-    el.moveDay.replaceChildren(...move.days.map(({ value, label }) => h('option', { value, text: label })));
-    el.moveDay.value = move.day;
+    el.moveDay.replaceChildren(...(move.days ?? []).map(({ value, label }) => h('option', { value, text: label })));
+    el.moveDate.min = move.min ?? '';
+    el.moveDay.hidden = !move.days;
+    el.moveDate.hidden = !!move.days;
+    el.moveDayLabel.htmlFor = dayField().id;
+    dayField().value = move.day;
+    labelDay();
     el.moveStart.value = move.start;
+    if (move.long) setEnd();
     labelStart();
     drawActions();
     deps.grew();
-    el.moveDay.focus({ preventScroll: true });
+    dayField().focus({ preventScroll: true });
   }
-  el.moveStart.addEventListener('input', () => { timeTouched = true; clearError(); });
+  el.moveStart.addEventListener('input', () => { timeTouched = true; clearError(); if (can.move.long && !endTouched) setEnd(); });
+  el.moveEnd.addEventListener('input', () => { endTouched = true; clearError(); });
   el.moveDay.addEventListener('change', () => {
     clearError();
-    if (!timeTouched) el.moveStart.value = el.moveDay.value === can.move.day ? can.move.start : '';
+    if (!timeTouched && !can.move.keeps) el.moveStart.value = el.moveDay.value === can.move.day ? can.move.start : '';
     labelStart();
   });
-  el.move.addEventListener('submit', (e) => {
+  el.moveDate.addEventListener('input', () => { clearError(); labelDay(); });
+  el.moveCancel.addEventListener('click', () => {
+    form = false;
+    if (!el.time.hidden) el.time.value = can.start ?? can.times[0].value; // it said "Another time…"
+    drawActions();
+    (el.time.hidden ? el.quick : el.time).focus({ preventScroll: true });
+  });
+  // Asked when a change goes out, so not before he has said which ones he means. The mail to the guests
+  // is for that one change: he says so each time.
+  function mail() {
+    const on = !!can.guests && el.mail.checked;
+    el.mail.checked = false;
+    return on;
+  }
+  // A button that has no place of its own for what is wrong: the line above the footer says it.
+  async function press(change) { const error = await change; if (error) deps.setStatus(error, 'error'); }
+
+  el.move.addEventListener('submit', async (e) => {
     e.preventDefault();
     const { move } = can;
+    const block = shown;
     form = false; // the move draws the block again, with its quick row
-    const error = move.onMove(el.moveDay.value, el.moveStart.value);
-    if (!error) return;
+    const end = endTouched && move.long ? el.moveEnd.value.replace('00:00', '24:00') : undefined;
+    const error = await move.onMove(dayField().value, move.whole ? '' : el.moveStart.value, end, mail);
+    if (shown !== block) { if (error) deps.setStatus(error, 'error'); return; }
+    if (!error) { drawActions(); return; }
     form = true;
+    drawActions();
     el.moveError.textContent = error;
-    el.moveStart.setAttribute('aria-invalid', 'true');
-    el.moveStart.focus();
+    const wrong = move.whole || !dayField().value || dayField().value < (move.min || '1900') ? dayField() : end ? el.moveEnd : el.moveStart;
+    wrong.setAttribute('aria-invalid', 'true');
+    wrong.focus({ preventScroll: true });
+    el.move.scrollIntoView({ block: 'nearest' }); // the error has made it longer
   });
 
   el.time.addEventListener('change', () => { if (el.time.value === 'other') openForm(); });
   el.quick.addEventListener('click', () => {
     if (el.time.hidden) { openForm(); return; }
-    const error = can.move.onMove(can.move.today, el.time.value);
-    if (error) deps.setStatus(error, 'error');
+    press(can.move.onMove(can.move.quick ?? can.move.today, el.time.value, undefined, mail));
   });
-  el.tomorrow.addEventListener('click', () => can.move.onMove(can.move.tomorrow, ''));
+  el.tomorrow.addEventListener('click', () => press(can.move.onMove(can.move.tomorrow, '', undefined, mail)));
   el.back.addEventListener('click', () => can.onBack());
-  el.skip.addEventListener('click', () => can.onSkip());
+  el.skip.addEventListener('click', () => press(can.onSkip(mail)));
   el.did.addEventListener('click', () => can.onDid());
+  // The form keeps the event as it was when he opened it: one changed elsewhere since is refused, not overwritten.
+  // `given`, `of`: his words from a change that was refused; `done`: he has saved them, or does not want them.
+  function openEdit({ given, of, done } = {}) {
+    const { onEdit, ...words } = can.edit;
+    editing = true;
+    drawActions();
+    deps.eventForm.open(el.editHome, {
+      ...words, given, of, name: 'Edit', button: 'Save', send: (values) => onEdit(values, mail),
+      leave() { done?.(); closeEdit(); drawActions(); (el.edit.checkVisibility() ? el.edit : panel.closest('li')?.querySelector('.row'))?.focus({ preventScroll: true }); },
+    });
+  }
+  el.edit.addEventListener('click', () => openEdit());
+  function closeEdit() {
+    if (!editing) return;
+    editing = false;
+    deps.eventForm.close();
+  }
   el.reason.addEventListener('input', () => can.onReason(el.reason.value));
 
   /**
    * Fills the panel for the block in focus; called again on every redraw, which keeps a logger's body
-   * and what he is typing. `ctx`: { key, day, readOnly, parsed, can } with
-   *   can: { move?: { today, tomorrow, days, day, start, onMove(day, start) }, times?, start?,
-   *     onSkip?, onDid?, onBack?, backLabel?, onReason?, reason? }
+   * and what he is typing. `ctx`: { key, day, readOnly, parsed, text, can }, where `text` is what his calendar
+   * says about the block, with
+   *   can: { move?: { today, tomorrow, days?, day, start, onMove(day, start, end, mail) }, times?, start?,
+   *     onSkip?(mail), skipLabel?, onDid?, onBack?, backLabel?, onReason?, reason?, guests?,
+   *     edit?: { title, place, text, draft, onEdit(values, mail) } }
+   *   `mail` is a function: whether the guests get one, asked when the change goes out.
+   *   onMove and onSkip give what is wrong, or a promise of it. Of a move in his calendar: `quick`, the day
+   *   that `times` are for; no `days`, he can choose any, from `min` on; `keeps`, on another day it keeps its time; `long`, its length in minutes when
+   *   he can change its end; `whole`, it has no times. `guests`: others are in it, who can get a mail.
    */
   function show(item, ctx) {
     can = ctx.can;
     const same = shown === ctx.key;
-    if (!same) form = false;
+    if (!same) { form = false; closeEdit(); el.mail.checked = false; }
     el.about.textContent = item.goal ? `Goal: ${item.goal}` : '';
     el.about.hidden = !item.goal;
+    el.text.textContent = ctx.text ?? '';
+    el.text.hidden = !ctx.text;
     shown = ctx.key;
     drawActions();
     if (same) return;
@@ -652,13 +723,22 @@ export function createBlockSheet(deps) {
       const draft = kind && readJson(kind.key(day, item));
       return !!draft && !draft.finished;
     },
+    /** Whether that session has something in it. One he has emptied again is cleared. */
+    isBegun(day, item) {
+      const kind = this.hasDraft(day, item) && KINDS.find((k) => k.match(item));
+      return !!kind && kind.begun(readJson(kind.key(day, item)));
+    },
     panel,
     foot: el.foot,
     show,
+    openEdit,
+    /** For a change that is made without its buttons, by dragging: the switch for the mail counts for it too. */
+    mail,
     hide() {
       if (shown === null) return;
       shown = null;
       form = false;
+      closeEdit();
       park.append(panel);
       panel.append(el.foot);
     },

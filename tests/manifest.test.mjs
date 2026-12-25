@@ -5,6 +5,14 @@ import { readFileSync, readdirSync } from 'node:fs';
 const root = new URL('../', import.meta.url);
 const read = (p) => readFileSync(new URL(p, root), 'utf8');
 
+/** Every module the app loads, from app.js on: 'app.js', 'shell.mjs', 'lib/day.mjs' … */
+function loaded(file = 'app.js', found = new Set()) {
+  if (found.has(file)) return found;
+  found.add(file);
+  for (const [, from] of read(file).matchAll(/(?:from|import)\s*\(?\s*['"](\.[^'"]+)['"]/g)) loaded(new URL(from, `http://x/${file}`).pathname.slice(1), found);
+  return found;
+}
+
 test('manifest has the three app shortcuts', () => {
   const m = JSON.parse(read('manifest.webmanifest'));
   const byName = Object.fromEntries((m.shortcuts || []).map((s) => [s.name, s]));
@@ -20,7 +28,7 @@ test('service worker precaches every module', () => {
   const sw = read('sw.js');
   const shell = sw.slice(sw.indexOf('const SHELL'), sw.indexOf('];', sw.indexOf('const SHELL')));
   const files = readdirSync(new URL('lib/', root)).filter((f) => f.endsWith('.mjs')).map((f) => `./lib/${f}`);
-  files.push('./schedule-tab.mjs');
+  files.push(...[...loaded()].map((f) => `./${f}`));
   for (const f of files) assert.ok(shell.includes(`'${f}'`), `${f} missing from SHELL`);
 });
 
@@ -36,7 +44,7 @@ test('publish.sh ships every module the app imports', () => {
   const m = read('scripts/publish.sh').match(/^FILES="([^"]*)"/m);
   assert.ok(m, 'FILES not found in publish.sh');
   const listed = m[1].split(/\s+/).filter(Boolean);
-  const sources = ['app.js', 'schedule-tab.mjs', ...readdirSync(new URL('lib/', root)).filter((f) => f.endsWith('.mjs')).map((f) => `lib/${f}`)];
+  const sources = [...loaded(), ...readdirSync(new URL('lib/', root)).filter((f) => f.endsWith('.mjs')).map((f) => `lib/${f}`)];
   for (const src of sources) {
     const dir = src.includes('/') ? src.slice(0, src.lastIndexOf('/') + 1) : '';
     for (const imp of read(src).matchAll(/from\s+['"](\.[^'"]+)['"]/g)) {

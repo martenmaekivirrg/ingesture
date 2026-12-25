@@ -12,7 +12,8 @@ function setup(answer) {
   const ask = (path) => async (action) => { asked.push({ path, ...action }); return state.answer(path, action); };
   const state = { answer };
   const store = memoryStore();
-  const make = () => createWaiting({ store, calendar: { change: ask('change'), undo: ask('undo'), task: ask('task') }, now: () => 1000 });
+  // Each has its own lock unless a test shares one: a killed app lets go of its lock, and here it cannot.
+  const make = (alone = (work) => work()) => createWaiting({ store, calendar: { change: ask('change'), undo: ask('undo'), task: ask('task') }, now: () => 1000, alone });
   return { asked, store, state, make, waiting: make() };
 }
 const ok = (path, a) => ({ ok: true, event: { calendar: a.calendar, id: a.event, etag: `"${a.id}"` }, events: [{ calendar: a.calendar, id: a.event, etag: `"${a.id}"` }], dayFile: 'writing' });
@@ -98,6 +99,15 @@ test('refused at once, it is his to know at once: nothing is kept', async () => 
   assert.deepEqual(await w.waiting.list(), []);
 });
 
+test('what he wrote stays when it is refused at once, until he has seen it', async () => {
+  const w = setup(() => ({ ok: false, kind: 'changed' }));
+  const edit = { ...MOVE, kind: 'edit', place: 'Long Street 14' };
+  assert.deepEqual(await w.waiting.change(edit), { ok: false, kind: 'changed' });
+  assert.deepEqual((await w.waiting.list()).map((i) => [i.action.place, i.refused.kind]), [['Long Street 14', 'changed']]);
+  await w.waiting.forget(edit.id);
+  assert.deepEqual(await w.waiting.list(), []);
+});
+
 test('signed out, or Google in trouble, is a reason to wait, not to refuse', async () => {
   for (const kind of ['signedOut', 'google', 'service', 'login', 'busy']) {
     const w = setup(() => ({ ok: false, kind }));
@@ -180,4 +190,259 @@ test('a phone that cannot keep anything still sends what it can', async () => {
   assert.equal((await w.waiting.change(MOVE)).ok, true);
   w.state.answer = () => OFF;
   assert.deepEqual(await w.waiting.change({ ...MOVE, id: 'n2' }), OFF); // and does not say that it waits
+});
+
+// ---------- a second change while the first is being answered ----------
+
+const settle = async () => { for (let n = 0; n < 30; n++) await new Promise((done) => { setImmediate(done); }); };
+const SECOND = { ...MOVE, id: 'n2', start: 'c' };
+// Every change makes a version named after it, and says which one it was for. `held`: answers not given yet.
+function slow() {
+  const w = setup(async (path, a) => {
+    await new Promise((go) => { w.held.push(go); });
+    return { ok: true, dayFile: 'none', events: [{ calendar: 'c', id: a.event, was: a.etag, etag: `"${a.id}"` }] };
+  });
+  w.held = [];
+  w.next = async () => { w.held.shift()(); await settle(); };
+  return w;
+}
+const sent = (w) => w.asked.map((a) => [a.id, a.etag]);
+
+test('it is on the phone at once, and goes out for the version that the first one made', async () => {
+  const w = slow();
+  const first = w.waiting.change(MOVE);
+  await settle();
+  const second = w.waiting.change(SECOND);
+  await settle();
+  assert.deepEqual((await w.waiting.list()).map((i) => i.id), ['n1', 'n2']);
+  assert.deepEqual(sent(w), [['n1', '"1"']]);
+  await w.next();
+  assert.equal((await first).ok, true); // told now, not when the second is done too
+  assert.deepEqual(sent(w), [['n1', '"1"'], ['n2', '"n1"']]);
+  await w.next();
+  assert.equal((await second).ok, true);
+  assert.deepEqual(await w.waiting.list(), []);
+});
+
+test('the app is killed before the first is answered: both go out once more, in their order', async () => {
+  const w = slow();
+  w.waiting.change(MOVE);
+  await settle();
+  w.waiting.change(SECOND);
+  await settle();
+  const after = w.make();
+  assert.deepEqual((await after.list()).map((i) => i.id), ['n1', 'n2']);
+  w.asked.length = 0;
+  w.state.answer = (path, a) => ({ ok: true, dayFile: 'none', events: [{ calendar: 'c', id: 'gym', was: a.etag, etag: `"${a.id}"` }] });
+  await after.flush();
+  assert.deepEqual(sent(w), [['n1', '"1"'], ['n2', '"n1"']]);
+  assert.deepEqual(await after.list(), []);
+});
+
+test('the app is killed after the first is answered: the second is kept with the version it is for', async () => {
+  const w = slow();
+  w.waiting.change(MOVE);
+  await settle();
+  w.waiting.change(SECOND);
+  await settle();
+  await w.next(); // the second has left the phone, and nobody hears the answer
+  const after = w.make();
+  assert.deepEqual((await after.list()).map((i) => [i.id, i.action.etag]), [['n2', '"n1"']]);
+});
+
+test('the app is killed just as a change is answered: it is sent again with the same words', async () => {
+  const w = setup(ok);
+  const { remove } = w.store;
+  const closing = new Promise((closed) => { w.store.remove = () => { closed(); return new Promise(() => {}); }; }); // it never gets that far
+  w.waiting.change(MOVE);
+  await closing;
+  w.store.remove = remove;
+  await w.make().flush();
+  assert.deepEqual(w.asked[1], w.asked[0]);
+  assert.deepEqual(await w.waiting.list(), []);
+});
+
+test('the first is refused: the second goes out for what he saw, and its refusal stays too', async () => {
+  const w = slow();
+  w.waiting.change(MOVE);
+  await settle();
+  w.waiting.change(SECOND);
+  await settle();
+  const after = w.make();
+  w.asked.length = 0;
+  w.state.answer = () => ({ ok: false, kind: 'changed', events: [{ calendar: 'c', id: 'gym', etag: '"elsewhere"' }] });
+  await after.flush();
+  assert.deepEqual(sent(w), [['n1', '"1"'], ['n2', '"1"']]);
+  assert.deepEqual((await after.list()).map((i) => [i.id, i.refused.kind]), [['n1', 'changed'], ['n2', 'changed']]);
+});
+
+test('one made for a version he has replaced himself goes out for the newest, and is sent again as it was', async () => {
+  const w = setup((path, a) => ({ ok: true, dayFile: 'none', events: [{ calendar: 'c', schedule: true, id: 'gym', was: a.etag, etag: `"${a.id}"` }] }));
+  await w.waiting.change(MOVE);
+  await w.waiting.change({ ...SECOND, calendar: 'schedule' });
+  w.state.answer = () => OFF;
+  await w.waiting.change({ ...MOVE, id: 'n3' });
+  await w.waiting.change({ ...MOVE, id: 'n4', event: 'read' }); // the same version of another event is not his
+  assert.deepEqual(sent(w).slice(0, 3), [['n1', '"1"'], ['n2', '"n1"'], ['n3', '"n2"']]);
+  assert.deepEqual((await w.waiting.list()).map((i) => i.action.etag), ['"n2"', '"1"']);
+});
+
+test('versions that an answer did not name are learned before the next goes out', async () => {
+  const w = setup(ok);
+  const heard = [];
+  w.waiting.listen(async (item, answer) => {
+    heard.push([item.id, answer.ok]);
+    await settle();
+    if (item.id === 'n1') await w.waiting.learn([{ calendar: 'c', id: 'read', was: '"1"', etag: '"later"' }]);
+  });
+  await Promise.all([w.waiting.change(MOVE), w.waiting.change({ ...MOVE, id: 'n2', event: 'read' })]);
+  assert.deepEqual(sent(w), [['n1', '"1"'], ['n2', '"later"']]);
+  assert.deepEqual(heard, [['n1', true], ['n2', true]]);
+});
+
+test('two windows send each change once', async () => {
+  const w = setup(() => OFF);
+  await w.waiting.change(MOVE);
+  await w.waiting.change(SECOND);
+  w.asked.length = 0;
+  w.state.answer = async (path, a) => { await settle(); return ok(path, a); };
+  let line = Promise.resolve();
+  const alone = (work) => { const mine = line.then(work); line = mine.catch(() => {}); return mine; };
+  await Promise.all([w.make(alone).flush(), w.make(alone).flush()]);
+  assert.deepEqual(w.asked.map((a) => a.id), ['n1', 'n2']);
+});
+
+test('when sending itself breaks, what is kept is said to wait', async () => {
+  const w = setup(ok);
+  const waiting = w.make(async () => { throw new Error('no lock'); });
+  assert.deepEqual(await waiting.change(MOVE), { ok: false, kind: 'network', waiting: true });
+  assert.deepEqual((await waiting.list()).map((i) => i.id), ['n1']);
+});
+
+test('a phone that cannot keep anything sends two quick changes one after the other', async () => {
+  const w = slow();
+  w.store.add = async () => { throw new Error('full'); };
+  const both = [w.waiting.change(MOVE), w.waiting.change(SECOND)];
+  await settle();
+  assert.equal(w.asked.length, 1);
+  await w.next();
+  await w.next();
+  assert.deepEqual((await Promise.all(both)).map((a) => a.ok), [true, true]);
+  assert.deepEqual(sent(w), [['n1', '"1"'], ['n2', '"n1"']]);
+});
+
+test('a full phone: what waits goes first, and one that cannot be kept never overtakes it', async () => {
+  const w = setup(() => OFF);
+  await w.waiting.change(MOVE);
+  w.store.add = async () => { throw new Error('full'); };
+  const versions = (path, a) => ({ ok: true, dayFile: 'none', events: [{ calendar: 'c', id: a.event, was: a.etag, etag: `"${a.id}"` }] });
+  w.asked.length = 0;
+  w.state.answer = (path, a) => (a.id === 'n1' ? { ok: false, kind: 'busy' } : versions(path, a));
+  assert.deepEqual(await w.waiting.change(SECOND), { ok: false, kind: 'busy' }); // not kept, so he is told
+  assert.deepEqual(await w.waiting.undo({ id: 'n3', of: 'n0' }), { ok: false, kind: 'busy' });
+  assert.deepEqual([...new Set(w.asked.map((a) => a.id))], ['n1']);
+  w.asked.length = 0;
+  w.state.answer = versions;
+  assert.equal((await w.waiting.change({ ...SECOND, id: 'n4' })).ok, true);
+  assert.deepEqual(sent(w), [['n1', '"1"'], ['n4', '"n1"']]);
+});
+
+test('a full phone: an older tick of a goal does not win over a newer one, and holds up no change', async () => {
+  const w = setup(() => OFF);
+  await w.waiting.task({ id: 't', done: true });
+  w.store.add = async () => { throw new Error('full'); };
+  w.asked.length = 0;
+  w.state.answer = (path, a) => (path === 'task' ? OFF : ok(path, a));
+  assert.deepEqual(await w.waiting.task({ id: 't', done: false }), OFF);
+  assert.ok(w.asked.every((a) => a.done !== false));
+  assert.equal((await w.waiting.change(MOVE)).ok, true);
+});
+
+test('another window that never lets go of the lock: after half a minute the change says that it waits', async (t) => {
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  t.after(() => Object.defineProperty(globalThis, 'navigator', had));
+  const locks = { request: (name, { signal }) => new Promise((_, no) => { signal.addEventListener('abort', () => no(signal.reason)); }) };
+  Object.defineProperty(globalThis, 'navigator', { value: { locks }, configurable: true });
+  const limit = new AbortController();
+  const timeout = t.mock.method(AbortSignal, 'timeout', () => limit.signal);
+  const w = setup(ok);
+  const change = createWaiting({ store: w.store, calendar: {}, now: () => 1000 }).change(MOVE);
+  await settle();
+  assert.deepEqual(timeout.mock.calls.map((c) => c.arguments[0]), [30000]);
+  limit.abort();
+  assert.deepEqual(await change, { ok: false, kind: 'network', waiting: true });
+  assert.equal(timeout.mock.callCount(), 1); // and does not wait as long again
+});
+
+test('sent by another window: he hears what became of it, not that it waits', async () => {
+  for (const [second, told, left] of [
+    [{ ok: true, dayFile: 'none', events: [] }, { ok: true }, []],
+    [{ ok: true, dayFile: 'failed', events: [] }, { ok: true }, []],
+    [{ ok: false, kind: 'changed' }, { ok: false, kind: 'changed' }, []],
+  ]) {
+    const w = slow();
+    let line = Promise.resolve();
+    const alone = (work) => { const mine = line.then(work); line = mine.catch(() => {}); return mine; };
+    const [one, two] = [w.make(alone), w.make(alone)];
+    one.change(MOVE);
+    await settle();
+    const change = two.change(SECOND);
+    await settle();
+    w.state.answer = () => second;
+    await w.next();
+    assert.deepEqual(await change, told);
+    assert.deepEqual(await two.list(), left);
+    // Only a day file that failed is asked for again.
+    if (second.dayFile !== 'failed') assert.deepEqual(w.asked.map((a) => a.id), ['n1', 'n2']);
+  }
+});
+
+test('what has to be known before a change goes out is waited for, once it is on the phone', async () => {
+  const w = setup(ok);
+  let go;
+  w.waiting.listen(() => {}, async (item) => {
+    await new Promise((done) => { go = done; });
+    await w.waiting.learn([{ calendar: 'c', schedule: true, id: item.action.event, was: '"1"', etag: '"later"' }]);
+  });
+  const change = w.waiting.change({ ...MOVE, calendar: 'schedule' });
+  await settle();
+  assert.deepEqual([(await w.waiting.list()).length, w.asked.length], [1, 0]);
+  go();
+  assert.equal((await change).ok, true);
+  assert.deepEqual(sent(w), [['n1', '"later"']]);
+});
+
+test('online again while a send is still failing: what waits is sent once more after it', async () => {
+  const w = setup(ok);
+  const held = [];
+  // The answer is what the connection was when it was asked.
+  w.state.answer = async () => { await new Promise((go) => { held.push(go); }); return OFF; };
+  const first = w.waiting.change(MOVE);
+  await settle();
+  w.state.answer = ok;
+  const both = [w.waiting.flush(), w.waiting.flush()]; // the app came back, and so did the connection
+  await settle();
+  assert.equal(w.asked.length, 1);
+  held.shift()();
+  assert.equal((await first).waiting, true); // he is told now, not after the next try
+  for (const done of await Promise.all(both)) assert.deepEqual(done.map((d) => [d.id, d.answer.ok]), [['n1', true]]);
+  assert.deepEqual(w.asked.map((a) => a.id), ['n1', 'n1']);
+  assert.deepEqual(await w.waiting.list(), []);
+});
+
+test('a send that broke is tried once more too, and one that went well is not', async () => {
+  const w = slow();
+  let locks = 0;
+  let broken = true;
+  const waiting = w.make(async (work) => { locks += 1; await settle(); if (broken) throw new Error('the lock'); return work(); });
+  const first = waiting.change(MOVE);
+  await new Promise((done) => { setImmediate(done); });
+  const flushed = waiting.flush();
+  assert.equal((await first).waiting, true);
+  broken = false;
+  await settle();
+  const good = waiting.flush(); // while the second try is on its way
+  await w.next();
+  await Promise.all([flushed, good]);
+  assert.deepEqual([locks, w.asked.length], [2, 1]);
 });

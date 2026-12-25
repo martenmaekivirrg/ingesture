@@ -6,6 +6,11 @@ import { createTalk } from './talk.mjs';
 import { createShell } from './shell.mjs';
 import { createLook } from './look.mjs';
 import { createCalendarSettings } from './calendar-settings.mjs';
+import { createCalendarStore } from './calendar-store.mjs';
+import { createLogin } from './lib/calendar-login.mjs';
+import { createCalendar } from './lib/calendar-api.mjs';
+import { createWaiting } from './lib/calendar-queue.mjs';
+import { addDays, todayTallinn } from './lib/schedule.mjs';
 import { routeOf, boxLabel } from './lib/talk.mjs';
 import { resizeToJpegB64 } from './lib/image.mjs';
 import { coalesce } from './lib/sender.mjs';
@@ -20,7 +25,7 @@ const el = {
   text: $('text'), hint: $('hint'), photo: $('photo'),
   photoPanel: $('photo-panel'), photoPreview: $('photo-preview'), photoMore: $('photo-more'), removePhoto: $('remove-photo'),
   file: $('file'), filePanel: $('file-panel'), fileList: $('file-list'), removeFiles: $('remove-files'),
-  send: $('send'), status: $('status'), strip: $('strip'), undo: $('undo'),
+  send: $('send'), status: $('status'), strip: $('strip'), undo: $('undo'), choices: $('choices'),
   box: $('nav-chat'), ingest: $('ingest'), ingestRow: $('ingest-row'),
   settings: $('settings'), settingsForm: $('settings-form'), openSettings: $('open-settings'), closeSettings: $('close-settings'),
   owner: $('owner'), repo: $('repo'), branch: $('branch'), token: $('token'),
@@ -35,6 +40,25 @@ const store = idbStore();
 // photo: the one shown; extraPhotos: the rest of a share of several images (each becomes its own capture).
 // files: other chosen files (PDF, slides ...), each sent as its original plus its own capture.
 const state = { photo: null, extraPhotos: [], files: [], fromShare: false, url: '' };
+
+// ---------- his Google Calendar ----------
+
+const READ_AGAIN_MS = 60000; // coming back sooner than this shows the calendar as it was
+const login = createLogin({ storage: localStorage });
+const calendar = createCalendar({ login });
+const calendarWaiting = createWaiting({ calendar });
+const calendarStore = createCalendarStore({
+  login, calendar, waiting: calendarWaiting, months: idbStore('ingesture-events'),
+  onChange: () => scheduleTab.calendarChanged(), onAnswer: (id, of) => scheduleTab.calendarAnswered(id, of),
+});
+let calendarReadAt = 0;
+
+// The week that begins today: what the app opens on. A view asks the store for the other days it shows.
+async function readCalendar() {
+  const at = Date.now();
+  const today = todayTallinn(new Date());
+  if (await calendarStore.load(today, addDays(today, 6))) calendarReadAt = at;
+}
 
 // ---------- settings ----------
 
@@ -51,7 +75,12 @@ function saveSettings(s) {
 }
 
 let settings = loadSettings();
-const calendarSettings = createCalendarSettings();
+const calendarSettings = createCalendarSettings({
+  login,
+  // What a login that ended by itself has left is not shown to the next one.
+  onSignIn: () => { calendarStore.clear(); calendarStore.flush(); readCalendar(); scheduleTab.signedIn(); },
+  onSignOut: () => { calendarStore.clear(); scheduleTab.signedOut(); },
+});
 
 function openSettings() {
   el.owner.value = settings.owner;
@@ -63,6 +92,14 @@ function openSettings() {
 }
 
 el.openSettings.addEventListener('click', openSettings);
+/** Settings, at its part about the calendar. The keyboard stays closed until he taps a field. */
+function openSignIn() {
+  openSettings();
+  const title = $('calendar-title');
+  title.scrollIntoView({ block: 'start' });
+  title.focus({ preventScroll: true });
+}
+for (const b of document.querySelectorAll('.to-sign-in')) b.addEventListener('click', openSignIn);
 el.closeSettings.addEventListener('click', () => el.settings.close());
 el.settingsForm.addEventListener('submit', () => {
   settings = {
@@ -81,14 +118,34 @@ el.settingsForm.addEventListener('submit', () => {
 // One line above the footer, or above what he writes while the chat is open. What went well leaves
 // by itself; an error, and anything that waits for him, stays until the next message.
 const OK_MS = 5000;
+const FINAL_MS = 600;
 const UNDO_MS = 60000; // about as long as a change stays on this phone
 const KEPT = '. Offline: kept on this phone.';
 let statusTimer = null;
 let undo = null; // takes back the change the line tells about
+let line = { text: '', stays: false, gone: null }; // what it says, without what a missing connection added
 
-/** `undo`: a function that takes the change back (its `gone` runs when it is no longer offered); `only`: do it only if one of these is what the line says. */
-function setStatus(text, kind = '', { undo: back = null, only } = {}) {
-  if (only && !only.includes(el.status.textContent)) return;
+/**
+ * `undo`: a function that takes the change back (its `gone` runs when it is no longer offered); `only`: do
+ * it only if one of these is what the line says. `stays`: the save of a day file does not take its place.
+ * `choices`: `[label, act, how?][]`, a question he answers in the line; `gone` runs when it is there no more,
+ * after `act` if he has chosen. `how`: 'quiet', or 'final' for what cannot be taken back: a second tap or
+ * Enter, meant for what brought the line, must not do that.
+ */
+// The words about signing in lead there.
+const SIGN_IN = /Sign in to the calendar(?: in Settings)?\.$/;
+function fillStatus(text) {
+  const [words] = SIGN_IN.exec(text) ?? [];
+  el.status.textContent = words ? text.slice(0, -words.length) : text;
+  if (!words) return;
+  const button = Object.assign(document.createElement('button'), { className: 'text-btn', type: 'button', textContent: words });
+  button.addEventListener('click', openSignIn);
+  el.status.append(button);
+}
+
+function setStatus(text, kind = '', { undo: back = null, only, stays = false, choices = [], gone = null } = {}) {
+  if (only && !only.includes(line.text)) return;
+  if (line.stays && [COPY.saved, COPY.offline].includes(text)) return;
   if (undo && text === COPY.saved) { // the line still offers to take the change back
     if (el.status.textContent.endsWith(KEPT)) el.status.textContent = el.status.textContent.slice(0, -KEPT.length);
     return;
@@ -99,15 +156,27 @@ function setStatus(text, kind = '', { undo: back = null, only } = {}) {
   }
   clearTimeout(statusTimer);
   const old = undo;
+  const { gone: left } = line;
   undo = back;
+  line = { text, stays, gone };
   el.undo.hidden = !back;
-  el.status.textContent = text;
+  fillStatus(text);
   el.strip.dataset.kind = kind;
   if (kind === 'ok') statusTimer = setTimeout(() => setStatus(''), back ? UNDO_MS : OK_MS);
+  const came = Date.now();
+  el.choices.hidden = !choices.length;
+  el.choices.replaceChildren(...choices.map(([label, act, how]) => {
+    const button = Object.assign(document.createElement('button'), { className: how === 'quiet' ? 'text-btn' : 'plain', type: 'button', textContent: label });
+    button.dataset.how = how ?? '';
+    button.addEventListener('click', () => { if (how === 'final' && Date.now() - came < FINAL_MS) return; act(); setStatus(''); scheduleTab.land(); });
+    return button;
+  }));
+  el.choices.querySelector(':scope > :not([data-how="final"])')?.focus({ preventScroll: true });
   old?.gone?.();
+  left?.(text);
 }
 function dropUndo() { if (undo) setStatus(''); }
-el.undo.addEventListener('click', () => { const back = undo; setStatus(''); back?.(); });
+el.undo.addEventListener('click', () => { const back = undo; setStatus(''); back?.(); scheduleTab.land(); });
 
 // What is still on the phone: when one of them goes, the line says nothing is left waiting.
 let waiting = new Set();
@@ -471,6 +540,7 @@ const scheduleTab = createScheduleTab({
   getSettings: () => settings,
   fetchFn: (u, i) => fetch(u, i),
   setStatus, dropUndo, enqueueRequest, onRequests,
+  store: calendarStore, waiting: calendarWaiting,
   onDraw: () => drawBox(),
 });
 
@@ -518,7 +588,12 @@ el.box.addEventListener('click', () => {
   // or an answer waits, that is what he came to read.
   if (!asked) el.text.focus({ preventScroll: true });
 });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) drawTalk(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  drawTalk();
+  calendarStore.flush();
+  if (Date.now() - calendarReadAt >= READ_AGAIN_MS) readCalendar();
+});
 
 createLook($('looks'));
 
@@ -595,6 +670,9 @@ window.addEventListener('hashchange', () => {
 window.addEventListener('online', () => {
   sendQueued();
   scheduleTab.savePending(); // skips marked while offline
+  calendarStore.flush();
+  readCalendar();
+  scheduleTab.readAgain();
 });
 
 if ('serviceWorker' in navigator) {
@@ -605,6 +683,8 @@ if ('serviceWorker' in navigator) {
 (async () => {
   // Also drops the #text= fragment: a reload must not jump again or add the text again.
   history.replaceState(null, '', location.pathname);
+  readCalendar();
+  calendarStore.flush();
   restoreDraft();
   unpark();
   const restored = restoreChosen().then(() => { if (chosen() && !ingest && !el.text.value.trim()) setIngest(true); });

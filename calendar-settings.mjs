@@ -1,7 +1,5 @@
 // The Google Calendar part of Settings: signing in to the calendar service, and signing out.
 
-import { createLogin } from './lib/calendar-login.mjs';
-
 const COPY = {
   wrong: 'That email and password do not match.',
   network: 'No connection. Try again.',
@@ -10,13 +8,13 @@ const COPY = {
 
 const $ = (id) => document.getElementById(id);
 
-export function createCalendarSettings() {
+/** `login`: lib/calendar-login.mjs. The two others run when he has signed in, and when he has signed out. */
+export function createCalendarSettings({ login, onSignIn, onSignOut }) {
   const el = {
     form: $('calendar-form'), out: $('calendar-out'), in: $('calendar-in'), who: $('calendar-who'),
     email: $('calendar-email'), password: $('calendar-password'), signIn: $('calendar-sign-in'),
     signOut: $('calendar-sign-out'), status: $('calendar-status'),
   };
-  const login = createLogin({ storage: localStorage });
   const say = (text, bad = false) => { el.status.textContent = text; el.status.classList.toggle('error', bad); };
 
   function show() {
@@ -38,6 +36,7 @@ export function createCalendarSettings() {
     el.password.value = '';
     show();
     el.signOut.focus();
+    onSignIn();
   });
 
   el.signOut.addEventListener('click', async () => {
@@ -45,6 +44,7 @@ export function createCalendarSettings() {
     show();
     say('Signed out.');
     el.email.focus();
+    onSignOut();
     await ended;
   });
 

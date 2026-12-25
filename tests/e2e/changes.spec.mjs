@@ -296,6 +296,18 @@ test('a workout logged after Skip is done, and the planner hears of no skip', as
   expect(requestsIn(puts)).toEqual([]);
 });
 
+test('a workout that is begun does not go to tomorrow without its sets', async ({ page }) => {
+  const files = { [DAY]: GYM_DAY, [GYM]: GYM_NOTE };
+  const puts = await mockRepo(page, files);
+  await open(page);
+  await openBlock(page, 'Gym – Legs');
+  await page.getByRole('button', { name: 'Set 1 done' }).click();
+  await page.click('#quick-tomorrow');
+  await expect(status(page)).toHaveText('Finish or clear the session first.');
+  await page.clock.runFor(120000);
+  expect(requestsIn(puts)).toEqual([]);
+});
+
 test('a workout logged after Tomorrow stays today, and the planner hears of no move', async ({ page }) => {
   const files = { [DAY]: GYM_DAY, [GYM]: GYM_NOTE };
   const puts = await mockRepo(page, files);

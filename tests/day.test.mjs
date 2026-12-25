@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { duration, shortTitle, titleDetail, endOf, headline, gaps, freeTimes, isOver, matters } from '../lib/day.mjs';
+import { duration, shortTitle, titleDetail, endOf, headline, gaps, freeTimes, isOver, matters, later, nextFree, eventTimes } from '../lib/day.mjs';
 
 const b = (id, start, end, state = 'open', title = id) => ({ id, start, end, state, title });
 const DAY = [b('Lunch', '11:15', '11:45', 'done'), b('Gym', '16:30', '18:00'), b('Dinner', '19:10', '19:40'), b('Party', '20:00', '23:59', 'open', 'Party (until 02:00)')];
@@ -93,4 +93,36 @@ test('a block that is not in the day can go back to its own time', () => {
   const out = { id: 'Walk', start: '15:30', end: '16:00' };
   assert.ok(!freeTimes(DAY, out, '15:00').includes('15:30'));
   assert.ok(freeTimes(DAY, { ...out, out: true }, '15:00').includes('15:30'));
+});
+
+test('an event that goes on past midnight says when it really ends', () => {
+  const party = { ...b('Party', '22:00', '24:00'), until: '02:00' };
+  assert.equal(endOf(party), '02:00');
+  assert.deepEqual(headline([party], '23:00'), { lead: 'Now, until', big: '02:00', title: 'Party', sub: 'since 22:00, 3 h left', id: 'Party' });
+});
+
+test('a time so many minutes later goes on past midnight', () => {
+  assert.equal(later('09:50', 25), '10:15');
+  assert.equal(later('23:30', 60), '00:30');
+  assert.equal(later('', 60), '');
+});
+
+test('a new event is offered the next free quarter hour that has room for an hour', () => {
+  assert.equal(nextFree([], '12:00'), '12:15');
+  assert.equal(nextFree([b('Lunch', '12:00', '13:10')], '12:00'), '13:15');
+  assert.equal(nextFree([b('a', '13:00', '14:00')], '12:00'), '14:00'); // 45 minutes are too short
+  assert.equal(nextFree([{ id: 'trip', allDay: true }], '12:00'), '12:15');
+});
+
+test('late in the evening a new event is offered the next quarter hour all the same', () => {
+  assert.equal(nextFree([], '22:50'), '23:00');
+  assert.equal(nextFree([], '23:50'), '23:45');
+});
+
+test('the times of a new event: only an end that followed the start goes past midnight', () => {
+  const day = '2026-12-31';
+  assert.deepEqual(eventTimes(day, { start: '15:00', end: '16:00' }), { start: '2026-12-31T15:00', end: '2026-12-31T16:00' });
+  assert.deepEqual(eventTimes(day, { start: '23:30', end: '00:30', follows: true }), { start: '2026-12-31T23:30', end: '2027-01-01T00:30' });
+  assert.deepEqual(eventTimes(day, { start: '23:30', end: '00:30' }), { start: '2026-12-31T23:30', end: '2026-12-31T00:30' });
+  assert.deepEqual(eventTimes(day, { start: '22:00', end: '00:00' }), { start: '2026-12-31T22:00', end: '2027-01-01T00:00' });
 });

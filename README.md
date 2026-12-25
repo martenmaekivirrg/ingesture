@@ -6,7 +6,7 @@ A small installable web app for capturing a thought (typed, or dictated with the
 - Every capture is saved on the device first (IndexedDB) and uploaded with the GitHub *Create or update file contents* API, so nothing is lost offline.
 - The GitHub token is a fine-grained token for one repository, typed in by the user and stored only in that browser.
 
-The app opens on **your day**: what is on now or next, then the plan. Tap a block to move it to a free time or to tomorrow, skip it, or say you did it; a workout opens with its log. Every block counts as done once it has ended, and only a skipped one is crossed out. What the plan moved to another day or could not place sits behind one line under the day. Changes save by themselves, with an Undo.
+The app opens on **your day**: what is on now or next, then the plan. Tap a block to move it to a free time or to tomorrow, skip it, or say you did it; hold it to drag it to another time. A workout opens with its log. Every block counts as done once it has ended, and only a skipped one is crossed out. What the plan moved to another day or could not place sits behind one line under the day. Changes save by themselves, with an Undo.
 
 The box at the bottom opens the **chat**. Write what is on your mind, and a scheduled Claude run in the vault repository turns it into calendar events and tasks; ask a question, and the answer comes from your notes. Turn on **Ingest** to put the text, a photo or a file into the vault instead. Planning needs that routine and your own Google OAuth client; it does nothing without them.
 
@@ -28,7 +28,16 @@ https://martenmaekivirrg.github.io/ingesture/?tab=<ingest|schedule|ask>&focus=1#
 
 ## Changing the calendar
 
-The app can sign in (Settings → Google Calendar) to a small server function that changes Google Calendar in about a second: create, move, edit, delete and undo, for single events, whole blocks and repeating events. It changes only the version of an event you saw, does a repeated request once, and sends guests no email unless asked. Changes made offline wait on the phone. The sign-in is there; the screens that use it are not built yet.
+The app can sign in (Settings → Google Calendar) to a small server function that changes Google Calendar in about a second: create, move, edit, delete and undo, for single events, whole blocks and repeating events. It changes only the version of an event you saw, does a repeated request once, and sends guests no email unless asked. Changes made offline wait on the phone.
+
+Signed in, the app is a calendar:
+
+- **Day.** Your events stand among the planned blocks. Hold one to drag it, or pull the bar under an open one to change its length; the buttons do the same, and so do the arrow keys. While you hold it, the header shows its new time. A repeating event asks whether you mean only this one or all; to another day, only that one moves. "New event" is at the end of the day.
+- **Week.** Hold a block in the open day and drop it on another day.
+- **Month.** Tap the dates in the week's header. Events that do not repeat are listed under the days, and a block can be dropped on another day here too.
+- **Year.** Tap the year in the month's header: one bone for each week, the wider the busier.
+
+A change shows at once and goes to Google by itself, without a Claude run. Undo takes it back in Google too. Events are kept on the phone, so the days you have seen open without a connection; signing out removes them. Without the sign-in the day works as before, and a move goes to the planner as a request.
 
 ## Sending from the widget
 

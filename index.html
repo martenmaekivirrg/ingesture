@@ -39,6 +39,14 @@
           <button id="week-prev" class="icon-btn" type="button" aria-label="Previous week"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6 8.5 12l6 6"/></svg></button>
           <button id="week-next" class="icon-btn" type="button" aria-label="Next week"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 6 6 6-6 6"/></svg></button>
         </div>
+        <div id="month-arrows" class="arrows" hidden>
+          <button id="month-prev" class="icon-btn" type="button" aria-label="Previous month"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6 8.5 12l6 6"/></svg></button>
+          <button id="month-next" class="icon-btn" type="button" aria-label="Next month"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 6 6 6-6 6"/></svg></button>
+        </div>
+        <div id="year-arrows" class="arrows" hidden>
+          <button id="year-prev" class="icon-btn" type="button" aria-label="Previous year"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6 8.5 12l6 6"/></svg></button>
+          <button id="year-next" class="icon-btn" type="button" aria-label="Next year"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 6 6 6-6 6"/></svg></button>
+        </div>
       </div>
       <section id="agenda" class="agenda" hidden>
         <button id="agenda-toggle" type="button" aria-expanded="false" aria-controls="agenda-body"><span></span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
@@ -49,6 +57,7 @@
         </div>
       </section>
       <div id="evening-home"></div>
+      <p id="stepped" class="visually-hidden" role="status"></p>
     </header>
 
     <section id="place" class="place">
@@ -58,7 +67,10 @@
           <div id="day" class="day">
             <p id="day-draft" class="quiet" hidden>Draft from the week plan. Not planned in full yet.</p>
             <p id="day-empty" class="quiet" hidden>Nothing planned. The routine plans at 06:30, or write below and it plans now.</p>
+            <p id="day-missing" class="quiet" hidden></p>
             <ol id="schedule-items" class="items" aria-label="Schedule"></ol>
+            <button id="new-event" class="text-btn replan" type="button" hidden>New event</button>
+            <div id="new-event-home"></div>
             <details id="day-more" class="fold day-more" hidden>
               <summary></summary>
               <h2 id="aside-moved-heading">Moved</h2>
@@ -75,7 +87,29 @@
       </div>
       <div id="week-view" class="roll" hidden>
         <div id="week-strip" class="hand"></div>
+        <p id="week-missing" class="quiet" hidden></p>
         <div id="week-days" class="days"></div>
+      </div>
+      <div id="month-view" class="roll" hidden>
+        <div id="month-grid" class="month"></div>
+        <section id="month-day" class="under-month" aria-labelledby="month-day-name" hidden>
+          <h2 id="month-day-name" tabindex="-1"></h2>
+        </section>
+        <section id="month-notes" class="under-month">
+          <p id="month-sign-in" class="quiet" hidden><button class="text-btn to-sign-in" type="button">Sign in to the calendar in Settings.</button></p>
+          <p id="month-missing" class="quiet" hidden></p>
+          <h2 id="month-list-name">Not every week</h2>
+          <details id="month-earlier" class="fold" hidden>
+            <summary></summary>
+            <ol class="stands" aria-labelledby="month-list-name"></ol>
+          </details>
+          <ol id="month-list" class="stands" aria-labelledby="month-list-name"></ol>
+        </section>
+      </div>
+      <div id="year-view" class="roll year-view" hidden>
+        <p id="year-sign-in" class="quiet" hidden><button class="text-btn to-sign-in" type="button">Sign in to the calendar in Settings.</button></p>
+        <p id="year-missing" class="quiet" hidden></p>
+        <div id="year-months" class="year"></div>
       </div>
       <div id="goals-view" class="roll goals-view" hidden>
         <h2 id="goals-heading" hidden>Due this week</h2>
@@ -129,8 +163,10 @@
     </section>
 
     <div id="strip-home">
+      <div id="refusals" class="refusals" role="status"></div>
       <div id="strip" class="strip" data-kind="">
         <p id="status" role="status" aria-live="polite"></p>
+        <div id="choices" class="choices" role="group" aria-labelledby="status" hidden></div>
         <button id="undo" class="plain" type="button" hidden>Undo</button>
       </div>
     </div>
@@ -229,10 +265,28 @@
       <button id="open-settings" class="text-btn to-settings" type="button">Settings</button>
     </section>
 
+    <!-- For an event of his own; event-form.mjs puts it where it is asked for. -->
+    <div hidden>
+      <form id="event-form" class="event-form" novalidate hidden>
+        <label>Name <input id="event-title" type="text" autocomplete="off" aria-describedby="event-error"></label>
+        <label class="half">Start <input id="event-start" type="time" aria-describedby="event-error"></label>
+        <label class="half">End <input id="event-end" type="time" aria-describedby="event-error"></label>
+        <label class="words">Place <input id="event-place" type="text" autocomplete="off"></label>
+        <label class="words">Description <textarea id="event-text" rows="3"></textarea></label>
+        <p id="event-error" class="error" role="alert"></p>
+        <div class="two">
+          <button id="event-send" class="do" type="submit">Save</button>
+          <button id="event-cancel" class="plain" type="button">Cancel</button>
+        </div>
+      </form>
+    </div>
+
     <!-- Waiting for a block to come into focus; block-sheet.mjs moves it into the row or the page. -->
     <div id="block-park" hidden>
       <div id="block" class="block">
         <p id="block-about" class="about"></p>
+        <p id="block-text" class="about block-text" hidden></p>
+        <label id="move-guests" class="tick" hidden><input id="move-mail" type="checkbox"> Email the guests</label>
         <div id="block-do" class="two">
           <select id="quick-time" aria-label="New time"></select>
           <button id="quick-move" class="plain" type="button">Move</button>
@@ -240,15 +294,23 @@
           <button id="block-back" class="do" type="button">Put it back</button>
           <button id="block-skip" class="plain" type="button">Skip</button>
           <button id="block-did" class="plain" type="button">Did it</button>
+          <button id="block-edit" class="plain" type="button">Edit</button>
         </div>
         <form id="move-form" class="move-form" novalidate hidden>
-          <label for="move-day">Day</label>
+          <label id="move-day-label" for="move-day">Day</label>
           <label id="move-start-label" for="move-start">Start</label>
-          <select id="move-day"></select>
+          <label for="move-end">End</label>
+          <select id="move-day" aria-describedby="move-error"></select>
+          <input id="move-date" type="date" aria-describedby="move-error">
           <input id="move-start" type="time" aria-describedby="move-error">
-          <button id="move-send" class="do" type="submit">Move</button>
+          <input id="move-end" type="time" aria-describedby="move-error">
           <p id="move-error" class="error" role="alert"></p>
+          <div class="two">
+            <button id="move-send" class="do" type="submit">Move</button>
+            <button id="move-cancel" class="plain" type="button">Cancel</button>
+          </div>
         </form>
+        <div id="edit-home"></div>
         <input id="skip-reason" class="reason" type="text" maxlength="120" autocomplete="off" placeholder="Why? (optional)" hidden>
         <div class="sheet-body"></div>
         <footer class="sheet-foot" hidden></footer>
@@ -282,7 +344,7 @@
       </div>
     </form>
     <form id="calendar-form" class="settings-part" aria-labelledby="calendar-title">
-      <h3 id="calendar-title">Google Calendar</h3>
+      <h3 id="calendar-title" tabindex="-1">Google Calendar</h3>
       <div id="calendar-out">
         <p class="help">Sign in once to let this phone change your calendar.</p>
         <label>Email <input id="calendar-email" type="email" required autocomplete="username" spellcheck="false"></label>

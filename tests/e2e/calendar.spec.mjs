@@ -7,17 +7,19 @@ const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers
 let asked;
 let password;
 let offline;
+let lost; // the paths of what was asked without a connection
 
 test.beforeEach(async ({ page }) => {
   asked = [];
   password = 'right';
   offline = false;
+  lost = [];
   await page.addInitScript((s) => localStorage.setItem('ingesture.settings', JSON.stringify(s)), SETTINGS);
   await page.route('https://api.github.com/**', (route) => route.fulfill({ status: 404, contentType: 'application/json', body: '{}' }));
   await page.route('https://zsyiccfbawwxebnysvzt.supabase.co/**', async (route) => {
     const url = new URL(route.request().url());
     const body = route.request().postDataJSON();
-    if (offline) { await route.abort('internetdisconnected'); return undefined; }
+    if (offline) { lost.push(url.pathname.split('/').pop()); await route.abort('internetdisconnected'); return undefined; }
     asked.push({ path: url.pathname, body });
     const say = (status, json) => route.fulfill({ status, contentType: 'application/json', headers: CORS, body: JSON.stringify(json) });
     if (url.pathname === '/auth/v1/token') {
@@ -71,7 +73,7 @@ test('a wrong password says so and he can try again', async ({ page }) => {
   await expect(page.locator('#calendar-status')).toHaveText('');
 });
 
-// Nothing in the app makes a change yet (stage 4 does); this is the list it will use, in a real browser.
+// The list that the app's changes go through, in a real browser.
 test('a change made offline waits on the phone and goes out once there is a connection', async ({ page }) => {
   await openSettings(page);
   await signIn(page);
@@ -85,9 +87,11 @@ test('a change made offline waits on the phone and goes out once there is a conn
   const move = "{ id: 'n1', by: 'him', kind: 'move', calendar: 'schedule', event: 'gym', etag: 'x', start: 'a', end: 'b' }";
   offline = true;
   expect(await waiting(`(w) => w.change(${move})`)).toEqual({ ok: false, kind: 'network', waiting: true });
-  offline = false;
+  lost = [];
   await page.reload(); // it is on the phone, not in the page
+  await expect.poll(() => [...lost].sort()).toEqual(['change', 'read']); // the app itself tried, and could not
   expect(await waiting('async (w) => (await w.list()).map((i) => i.id)')).toEqual(['n1']);
+  offline = false;
   asked = [];
   expect((await waiting('(w) => w.flush()')).map((d) => [d.id, d.answer.ok])).toEqual([['n1', true]]);
   expect(asked.map((a) => a.body.id)).toEqual(['n1']);
