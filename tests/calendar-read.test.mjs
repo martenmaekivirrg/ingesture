@@ -54,6 +54,7 @@ test('all his calendars are read, every page, without what he declined', async (
     { id: LESSONS, title: 'Lessons', color: '#333333', canEdit: false, schedule: false },
   ]);
   assert.deepEqual(r.failed, []);
+  assert.deepEqual(r.can, ['rest', 'done']);
   assert.equal(w.writes().length, 0);
 });
 

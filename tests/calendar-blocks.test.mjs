@@ -85,7 +85,7 @@ test('a moved block is moved in the day file too, after the answer', async () =>
   assert.equal(r.ok, true);
   assert.equal(r.dayFile, 'writing');
   await w.settle();
-  assert.equal(w.line('2026-12-24', 'e1'), '- [ ] 15:00–16:00 Gym %%id:e1 routine:gym split:Legs fixed:yes was:10:00%%');
+  assert.equal(w.line('2026-12-24', 'e1'), '- [ ] 15:00–16:00 Gym %%id:e1 routine:gym split:Legs asked:15:00 was:10:00%%');
   assert.equal(w.commits.length, 1);
   assert.doesNotMatch(JSON.stringify(w.commits[0].message), /Gym/);
   assert.equal(w.rows.get(uuid(1)).after.dayFile, 'written');
@@ -153,7 +153,7 @@ test('undo when the line was ticked since: the event goes back and the line foll
   await w.move(1, 'gym', '2026-12-24T15:00', '2026-12-24T16:00');
   w.putDay('2026-12-24', w.day('2026-12-24').replace('- [ ] 15:00', '- [x] 15:00'));
   assert.equal((await w.undo(2, 1)).ok, true);
-  assert.match(w.line('2026-12-24', 'e1'), /10:00–11:00 Gym/);
+  assert.match(w.line('2026-12-24', 'e1'), /^- \[x\] 10:00–11:00 Gym %%id:e1 routine:gym split:Legs%%$/);
 });
 
 test('a deleted block is his skip; undo takes that back', async () => {
@@ -186,7 +186,7 @@ test('a block moved to another day: both files in one commit, then the label', a
   const r = await w.move(1, 'read', '2026-12-25T18:00', '2026-12-25T18:30', {}, { now: true });
   assert.equal(r.dayFile, 'written'); // the answer waited
   assert.equal(w.line('2026-12-24', 'e3'), '- [>] 18:00–18:30 Reading %%id:e3 routine:reading to:2026-12-25 why:"moved in the app"%%');
-  assert.equal(w.line('2026-12-25', NEW), `- [ ] 18:00–18:30 Reading %%id:${NEW} routine:reading fixed:yes%%`);
+  assert.equal(w.line('2026-12-25', NEW), `- [ ] 18:00–18:30 Reading %%id:${NEW} routine:reading asked:18:00%%`);
   assert.equal(w.tag('read'), `2026-12-25/${NEW}`);
   assert.equal(w.event('read').extendedProperties.private.ingestureDesc, 'abc');
   assert.equal(w.commits.length, 1);
@@ -209,7 +209,7 @@ test('a block brought back by hand takes its own line again', async () => {
   const w = setup();
   const r = await w.move(1, 'read', '2026-12-25T18:00', '2026-12-25T18:30');
   await w.move(2, 'read', '2026-12-24T19:00', '2026-12-24T19:30', { etag: r.event.etag });
-  assert.equal(w.line('2026-12-24', 'e3'), '- [ ] 19:00–19:30 Reading %%id:e3 routine:reading fixed:yes was:18:00%%');
+  assert.equal(w.line('2026-12-24', 'e3'), '- [ ] 19:00–19:30 Reading %%id:e3 routine:reading asked:19:00 was:18:00%%');
   assert.match(w.line('2026-12-25', NEW), /^- \[>\] .* to:2026-12-24 why:"moved in the app"%%$/);
   assert.equal(w.tag('read'), '2026-12-24/e3');
 });
@@ -219,9 +219,12 @@ test('a day without a file gets one, and undo takes it away again', async () => 
   await w.move(1, 'read', '2027-01-20T18:00', '2027-01-20T18:30');
   assert.equal(parseDay(w.day('2027-01-20')).items[0].id, NEW);
   assert.doesNotMatch(w.day('2027-01-20'), /planned:/);
+  const [was, made] = [w.day('2026-12-24'), w.day('2027-01-20')];
   await w.undo(2, 1);
   assert.equal(w.day('2027-01-20'), undefined);
   assert.equal(w.day('2026-12-24'), D24);
+  await w.undo(3, 2); // and the file comes with the line when that is undone
+  assert.deepEqual([w.day('2026-12-24'), w.day('2027-01-20')], [was, made]);
 });
 
 test('when the files cannot be saved, the move stands and the old label stays', async () => {
@@ -311,7 +314,7 @@ test('all pieces of a block move together', async () => {
   assert.deepEqual(w.starts(PIECES), PIECES_AT_15);
   assert.equal(r.events.length, 5);
   assert.deepEqual(r.events.map((e) => e.etag), PIECES.map((id) => w.etag(id)));
-  assert.match(w.line('2026-12-24', 'e2'), /15:00–16:25 Essay · 3×25 %%id:e2 goal:"Test" fixed:yes was:12:00%%$/);
+  assert.match(w.line('2026-12-24', 'e2'), /15:00–16:25 Essay · 3×25 %%id:e2 goal:"Test" asked:15:00 was:12:00%%$/);
   await w.undo(2, 1);
   assert.deepEqual(w.starts(PIECES), PIECES_BEFORE);
   assert.equal(w.day('2026-12-24'), D24);
@@ -382,12 +385,16 @@ test('a retry after a lost answer ends with every piece moved once', async () =>
   assert.deepEqual(w.starts(PIECES), PIECES_AT_15);
 });
 
-test('a block that is not as long as he saw it is told as changed', async () => {
+test('a block given another length is cut again, and undo brings back the old pieces', async () => {
   const w = setup();
   const r = await w.move(1, 'w1', '2026-12-24T15:00', '2026-12-24T16:00');
-  assert.equal(r.kind, 'changed');
-  assert.equal(r.events.length, 5);
-  assert.equal(w.writes().length, 0);
+  assert.equal(r.ok, true);
+  assert.deepEqual(PIECES.map((id) => w.event(id).status), ['confirmed', 'confirmed', 'confirmed', 'confirmed', 'cancelled']);
+  assert.deepEqual(w.starts(['w1', 'b1', 'w2', 'b2']), PIECES_AT_15.slice(0, 4));
+  assert.match(w.line('2026-12-24', 'e2'), /15:00–16:00 Essay · 2×25 /);
+  await w.undo(2, 1);
+  assert.deepEqual(w.starts(PIECES), PIECES_BEFORE);
+  assert.equal(w.day('2026-12-24'), D24);
 });
 
 test('a new title is for the work, not the breaks; a delete takes them all', async () => {

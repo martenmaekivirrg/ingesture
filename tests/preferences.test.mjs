@@ -56,3 +56,10 @@ test('parseQuestions reads a skipped question', () => {
   const line = '- [ ] skipped "Reading" 7 of 12 times since 30.11 %% id:q6 asked:2026-12-15 kind:pattern routine:reading %%';
   assert.deepEqual(parseQuestions(line), [{ id: 'q6', kind: 'skipped', text: 'skipped "Reading" 7 of 12 times since 30.11' }]);
 });
+
+test('questions about times are read too, whatever they begin with', () => {
+  assert.deepEqual(parseQuestions('- [ ] Gym took longer. Why? %% id:q7 asked:2026-12-10 kind:times about:"gym:Legs" %%\n- [ ] skipped blocks for free time 7 times %% id:q8 kind:free-time %%\n- [ ] Anything else %% id:q9 %%'), [
+    { id: 'q7', kind: 'times', text: 'Gym took longer. Why?' },
+    { id: 'q8', kind: 'free-time', text: 'skipped blocks for free time 7 times' },
+  ]);
+});

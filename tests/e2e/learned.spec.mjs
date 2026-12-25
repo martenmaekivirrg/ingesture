@@ -131,7 +131,7 @@ test.describe('why prompt', () => {
 test.describe('suggestion cards', () => {
   const withSuggestions = (text = SUGGESTIONS) => ({ ...files(), [SUGGESTIONS_PATH]: text });
 
-  test('Yes sends the suggestion request', async ({ page }) => {
+  test('Apply sends the suggestion request', async ({ page }) => {
     const puts = await mockRepo(page, withSuggestions());
     await openAsks(page);
     await expect(page.locator('#suggestion')).toBeVisible();
@@ -143,7 +143,7 @@ test.describe('suggestion cards', () => {
     await expect.poll(() => puts.length).toBe(1);
     expect(puts[0].path).toMatch(/^schedule\/inbox\//);
     expect(puts[0].text).toContain(`suggestion s1 yes (${MOVE})`);
-    await expect(page.locator('#why')).toBeVisible();
+    await expect(page.locator('#chat')).toBeHidden(); // Apply closes the chat
   });
 
   test('Edit sends the edited text', async ({ page }) => {
@@ -156,7 +156,7 @@ test.describe('suggestion cards', () => {
     await page.click('#suggestion-send');
     await expect(page.locator('#suggestion')).toBeHidden();
     await expect.poll(() => puts.length).toBe(1);
-    expect(puts[0].text).toContain(`suggestion s1 edit (${MOVE}): Move reading to 21:45 and make it 15 minutes`);
+    expect(puts[0].text).toContain('suggestion s1 yes, with: Move reading to 21:45 and make it 15 minutes');
   });
 
   test('a decided card stays gone after reload', async ({ page }) => {
@@ -185,6 +185,53 @@ test.describe('suggestion cards', () => {
     await openAsks(page);
     await expect(page.locator('#suggestion-text')).toHaveText('Try <b>bold</b> & more');
     await expect(page.locator('#suggestion b')).toHaveCount(0);
+  });
+});
+
+test.describe('a change to a note, and questions about times', () => {
+  const CHANGE = [`- [ ] Later gym %% id:s4 asked:2026-11-28 target:"routines/gym/gym.md" %%`, '  old: "preferred_times: 17:00 <b>x</b>"', '  new: "preferred_times: 18:00"'];
+
+  test('shows the note, the old and the new text; Edit starts from the new one and Apply closes the chat', async ({ page }) => {
+    const puts = await mockRepo(page, { ...files(), [SUGGESTIONS_PATH]: suggestionsFile(...CHANGE) });
+    await openAsks(page);
+    await expect(page.locator('#suggestion-note')).toHaveText('gym');
+    await expect(page.locator('#suggestion-old')).toHaveText('preferred_times: 17:00 <b>x</b>');
+    await expect(page.locator('#suggestion-new')).toHaveText('preferred_times: 18:00');
+    await expect(page.locator('#suggestion .two button')).toHaveText(['Apply', 'Edit', 'Not now']);
+    await page.click('#suggestion-edit');
+    await expect(page.locator('#suggestion-answer')).toHaveValue('preferred_times: 18:00');
+    await page.click('#suggestion-edit');
+    await page.click('#suggestion-yes');
+    await expect(page.locator('#chat')).toBeHidden();
+    await expect.poll(() => puts.length).toBe(1);
+    expect(puts[0].text).toContain('suggestion s4 yes (Later gym)');
+  });
+
+  for (const [kind, text, heading] of [
+    ['times', 'Gym Legs has taken 1 h 45 min, planned 1 h 30. Why?', 'A question about your times'],
+    ['free-time', 'skipped blocks for free time 7 times since 30.11', 'You often take the time off. Why?'],
+  ]) {
+    test(`a ${kind} question is asked and answered`, async ({ page }) => {
+      const puts = await mockRepo(page, { ...files(), [QUESTIONS_PATH]: `# Questions\n- [ ] ${text} %% id:q7 asked:2026-11-28 kind:${kind} %%\n` });
+      await openAsks(page);
+      await expect(page.locator('#why-heading')).toHaveText(heading);
+      await expect(page.locator('#why-text')).toHaveText(text);
+      await page.fill('#why-answer', 'the gym was full');
+      await page.click('#why-send');
+      await expect.poll(() => puts.length).toBe(1);
+      expect(puts[0].text).toContain(`why q7 (${text}): the gym was full`);
+    });
+  }
+});
+
+test.describe('a removal', () => {
+  test('shows New as removed, and Edit starts from the old text without its comment', async ({ page }) => {
+    await mockRepo(page, { ...files(), [SUGGESTIONS_PATH]: suggestionsFile('- [ ] Drop the dinner rule %% id:s5 target:"schedule/preferences.md" %%', '  old: "- Dinner right after school. %% id:p1 %%"', '  new: ""') });
+    await openAsks(page);
+    await expect(page.locator('#suggestion-new')).toHaveText('(removed)');
+    await expect(page.locator('#suggestion-old')).toHaveText('- Dinner right after school.');
+    await page.click('#suggestion-edit');
+    await expect(page.locator('#suggestion-answer')).toHaveValue('- Dinner right after school.');
   });
 });
 

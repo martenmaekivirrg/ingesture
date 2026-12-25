@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { routeOf, mergeTalk, whenOf, boxLabel } from '../lib/talk.mjs';
+import { isReorganize, routeOf, mergeTalk, whenOf, boxLabel } from '../lib/talk.mjs';
 
 test('a question about his notes goes to the notes', () => {
   for (const t of ['What did Maltz say about self-image?', 'how many sets do I do on legs day?', 'Mida Holiday egost ütles?', 'Which book talks about habits', 'Kuidas ma keskendun?']) assert.equal(routeOf(t), 'ask', t);
@@ -49,4 +49,14 @@ test('what the app or the calendar check sent is not something he typed', () => 
   const requests = ['Calendar changed (1 moved)', 'Skipped "Gym" (16:30)', 're-plan from my calendar', 'Friends 19:30'].map((text, i) => ({ stem: `2026-12-07-17000${i}-schedule`, state: 'handled', text, changed: '' }));
   const talk = mergeTalk({ requests, questions: [], captures: [], outbox: [] }, NOW);
   assert.deepEqual(talk.map((m) => [m.auto, m.typed]), [[true, false], [false, false], [false, false], [false, true]]);
+});
+
+test('asking to reorganize the day, with nothing else in the message', () => {
+  for (const t of ['reorganize my day', 'Reorganise the day.', 'replan', 'Re-plan my day!', 'reorganize today', 'reorganize my day today', 'replan today', 'plan my day again', 'korralda päev ümber', 'Korralda mu päev ümber']) assert.equal(isReorganize(t), true, t);
+  for (const t of ['reorganize, gym at 6', 'plan my day', 're-plan from my calendar', 'do not replan', '']) assert.equal(isReorganize(t), false, t);
+});
+
+test('a reorganize that ran on the phone stands in the conversation with what came of it', () => {
+  const [m] = mergeTalk({ requests: [], questions: [], captures: [], outbox: [], reorganized: [{ id: 'r', stem: '2026-12-07-180000', text: 'replan', reply: 'The day fits as it is.' }] }, NOW);
+  assert.deepEqual([m.kind, m.state, m.text, m.reply, m.typed], ['schedule', 'handled', 'replan', 'The day fits as it is.', false]);
 });

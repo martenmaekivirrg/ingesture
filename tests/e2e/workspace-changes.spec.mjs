@@ -173,6 +173,7 @@ test.describe('buttons', () => {
     await openBlock(page, 'Climbing');
     await page.click('#block-skip');
     await expect.poll(() => files[DAY]).toContain('- [-] 17:00–18:00 Climbing');
+    await expect.poll(() => kept(page)).toBe(0); // answered: else the app rightly sends it again after the reload
     await page.reload();
     await expect(row(page, 'e2')).toHaveAttribute('data-state', 'skipped');
     await openBlock(page, 'Climbing');

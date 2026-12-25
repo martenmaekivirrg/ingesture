@@ -118,7 +118,7 @@ test('it says no as the real one does, and when a test tells it to', async ({ pa
   expect(await change(page, 'delete', 'climb')).toMatchObject({ ok: true, event: { gone: true } });
 
   service.fail('signedOut'); // the login ended: the phone forgets it
-  expect(await ask(page, 'read', RANGE)).toEqual({ ok: false, kind: 'signedOut' });
+  expect(await ask(page, 'read', RANGE)).toEqual({ ok: false, kind: 'signedOut', unsent: true });
   expect(await page.evaluate(() => localStorage.getItem('ingesture.calendar'))).toBeNull();
   await page.reload();
   expect(await page.evaluate(() => localStorage.getItem('ingesture.calendar'))).toBeNull();
@@ -144,7 +144,7 @@ test('a test can start signed out', async ({ browser, baseURL }) => {
   const page = await browser.newPage({ baseURL, serviceWorkers: 'block' });
   const other = await pretendService(page, { signedIn: false });
   await page.goto('/');
-  expect(await ask(page, 'read', RANGE)).toEqual({ ok: false, kind: 'signedOut' });
+  expect(await ask(page, 'read', RANGE)).toEqual({ ok: false, kind: 'signedOut', unsent: true });
   expect(other.asked).toEqual([]);
   await page.close();
 });

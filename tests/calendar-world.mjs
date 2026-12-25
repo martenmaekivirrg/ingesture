@@ -58,9 +58,11 @@ function merge(old, patch) {
  * `fail(call)`: a status to answer with instead of doing it.
  * `calendars`: his calendar list. `days`: `{ '2026-12-24': text }`, the day files in the vault.
  * `slow(call)`: milliseconds before this call is answered.
+ * `stores(event)`: the event as Google keeps it, when that is not just what it was sent.
+ * `unread(day)`: GitHub answers, but the file of this day is too long to come whole. `clock()`: for `at` of a new row.
  * `meanwhile(files, n)`: called before the nth commit, to change the vault under the service's hands.
  */
-export function world({ events = {}, calendars = [], tasks = [], days = {}, loseReply = () => false, fail = () => null, meanwhile = () => false, slow = () => 0 } = {}) {
+export function world({ events = {}, calendars = [], tasks = [], days = {}, loseReply = () => false, fail = () => null, meanwhile = () => false, slow = () => 0, stores = (e) => e, unread = () => false, clock = () => NOW } = {}) {
   const google = new Map(Object.entries(events).map(([k, e]) => [k, { status: 'confirmed', etag: '"1"', ...e }]));
   const rows = new Map();
   const calls = [];
@@ -69,7 +71,7 @@ export function world({ events = {}, calendars = [], tasks = [], days = {}, lose
   let head = 1;
   const goals = new Map(tasks.map((t) => [t.id, { status: 'needsAction', ...t }]));
   let version = 1;
-  const stamp = (e) => ({ ...e, start: asGoogle(e.start), end: asGoogle(e.end), etag: `"${++version}"` });
+  const stamp = (e) => ({ ...stores(e), start: asGoogle(e.start), end: asGoogle(e.end), etag: `"${++version}"` });
 
   const fetchFn = async (url, init = {}) => {
     const u = new URL(url);
@@ -126,7 +128,7 @@ export function world({ events = {}, calendars = [], tasks = [], days = {}, lose
     if (!query.startsWith('mutation')) {
       const found = Object.entries(variables).filter(([k]) => /^f\d+$/.test(k)).map(([k, path]) => {
         const text = files.get(path.replace(/^main:/, ''));
-        return [k, text === undefined ? null : { text, isTruncated: false }];
+        return [k, text === undefined ? null : { text, isTruncated: unread(path.slice(-13, -3)) }];
       });
       return answer(200, { data: { repository: { ref: { target: { oid: `head${head}` } }, ...Object.fromEntries(found) } } });
     }
@@ -169,14 +171,26 @@ export function world({ events = {}, calendars = [], tasks = [], days = {}, lose
   function table({ url, method, headers, body }) {
     if (headers.apikey !== 'sb_secret_fake') return answer(401, {});
     const id = url.searchParams.get('id')?.replace(/^eq\./, '');
-    if (method === 'GET') return answer(200, rows.has(id) ? [rows.get(id)] : []);
     if (method === 'POST') {
       if (rows.has(body.id)) return answer(409, { code: '23505' });
-      rows.set(body.id, { before: null, after: null, state: 'started', undone_by: null, ...body });
+      rows.set(body.id, { before: null, after: null, state: 'started', undone_by: null, at: new Date(clock()).toISOString(), ...body });
       return answer(201, {});
     }
-    rows.set(id, { ...rows.get(id), ...body });
-    return answer(204);
+    // Only when every filter holds, in one go, as the real table does it: `state=eq.done`, `after->claim->>owner=is.null`.
+    const filters = [...url.searchParams].filter(([k]) => !['select', 'order', 'limit'].includes(k));
+    const get = (path, row) => path.split(/->>?/).reduce((o, k) => o?.[k], row) ?? null;
+    const isIn = (row) => filters.every(([path, want]) => {
+      const is = get(path, row);
+      if (want === 'is.null') return is === null;
+      if (is !== null && want.startsWith('in.(')) return want.slice(4, -1).split(',').includes(String(is));
+      return is !== null && (want.startsWith('lt.') ? String(is) < want.slice(3) : `eq.${is}` === want);
+    });
+    const order = url.searchParams.get('order')?.replace(/\.asc$/, '');
+    if (method === 'GET') return answer(200, [...rows.values()].filter(isIn).sort((a, b) => (order ? String(get(order, a)).localeCompare(String(get(order, b))) : 0)).slice(0, Number(url.searchParams.get('limit') ?? 1000)));
+    const row = rows.get(id);
+    const changed = row && isIn(row) ? [{ ...row, ...body }] : [];
+    if (changed.length) rows.set(id, JSON.parse(JSON.stringify(changed[0])));
+    return headers.prefer?.includes('representation') ? answer(200, changed) : answer(204);
   }
 
   return {

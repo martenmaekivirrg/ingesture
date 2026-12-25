@@ -90,6 +90,8 @@ function failureText(r, what) {
 // ---------- gym logger ----------
 
 const workoutKey = (day, split) => `ingesture.workout.${day}.${split}`;
+/** What he has entered of this workout and not finished, or null. Each ticked set has `at`, when. */
+export const workoutDraft = (day, split) => readJson(workoutKey(day, split));
 const splitPath = (split) => `routines/gym/${split}.md`;
 const prevText = (s) => (s ? `${s.weight === null ? 'BW' : s.weight} × ${s.reps}` : '');
 
@@ -172,7 +174,7 @@ const gymKind = {
         h('span', { class: 'prev', text: prevText(prev[i]) }));
       if (ctx.readOnly) return li;
       const done = h('button', { type: 'button', class: 'set-done', 'aria-pressed': String(s.done), 'aria-label': `Set ${n} done` });
-      const mark = (on) => { s.done = on; done.setAttribute('aria-pressed', String(on)); };
+      const mark = (on) => { s.done = on; if (on) s.at = Date.now(); done.setAttribute('aria-pressed', String(on)); };
       const hasReps = () => String(s.r).trim() !== '';
       const input = (field, label, mode, placeholder) => h('input', {
         class: field === 'w' ? 'weight' : 'reps', type: 'text', inputmode: mode, autocomplete: 'off',
@@ -368,6 +370,7 @@ const gymKind = {
         return;
       }
       writeJson(key, { ...draft, finished: true, item: { id: item.id, text: item.text, start: item.start, end: item.end, state: item.state, reason: item.reason } });
+      ctx.end(day, item);
       ctx.close();
       await saveWorkout(ctx, day, item.split);
     });
@@ -494,6 +497,7 @@ const cardioKind = {
       showPace();
       save.addEventListener('click', async () => {
         writeJson(key, { ...draft, finished: true, item: { id: item.id, text: item.text, start: item.start, end: item.end, state: item.state, reason: item.reason } });
+        ctx.end(day, item);
         ctx.close();
         await saveCardio(ctx, day, item.id);
       });
@@ -533,7 +537,8 @@ export const hasLogger = (item) => KINDS.some((k) => k.match(item));
 
 /**
  * @param {{ getSettings(): object, fetchFn: Function, setStatus(text: string, kind?: string): void,
- *   setDone(day: string, item: object): void, close(): void }} deps  close: takes the focus off the block
+ *   setDone(day: string, item: object): void, end(day: string, item: object): void, close(): void }} deps
+ *   end: he has finished a session, now; setDone: it is saved, maybe days later. close: takes the focus off the block
  */
 export function createBlockSheet(deps) {
   const $ = (id) => document.getElementById(id);

@@ -446,3 +446,121 @@ test('a send that broke is tried once more too, and one that went well is not', 
   await Promise.all([flushed, good]);
   assert.deepEqual([locks, w.asked.length], [2, 1]);
 });
+
+// ---------- the final words ----------
+
+const REST = { blocks: [{ event: 'essay', etag: '"e1"', block: '2026-12-24/e2', start: 'x', end: 'y' }], out: [], back: [], fill: [] };
+const UNSENT = { ...OFF, unsent: true };
+/** From now on `first` gives each change a rest with the number of times it was asked. */
+function withRest(waiting) {
+  const firsts = [];
+  waiting.listen(() => {}, ({ id, action }) => { firsts.push(id); return { ...action, rest: { ...REST, n: firsts.length } }; });
+  return firsts;
+}
+
+test('what `first` gives goes out instead, and is on the phone as sent before that', async () => {
+  let phone;
+  const w = setup(async (p, a) => { [phone] = await w.store.all(); return ok(p, a); });
+  withRest(w.waiting);
+  assert.equal((await w.waiting.change(MOVE)).ok, true);
+  assert.deepEqual(w.asked, [{ path: 'change', ...MOVE, rest: { ...REST, n: 1 } }]);
+  assert.equal(phone.sent, true);
+  assert.deepEqual(phone.action, { ...MOVE, rest: { ...REST, n: 1 } });
+});
+
+test('without an answer the same words go again, with the same number, also after the app was closed', async () => {
+  for (const kind of ['network', 'busy', 'google', 'service', 'login']) {
+    const w = setup(() => ({ ok: false, kind }));
+    const firsts = withRest(w.waiting);
+    assert.deepEqual(await w.waiting.change(MOVE), { ok: false, kind, waiting: true });
+    await w.waiting.learn([{ calendar: 'c', id: 'gym', was: '"1"', etag: '"newer"' }]);
+    await w.waiting.flush();
+    const after = w.make();
+    const later = withRest(after);
+    w.state.answer = ok;
+    await after.flush();
+    assert.equal(w.asked.length, 3);
+    for (const a of w.asked) assert.deepEqual(a, w.asked[0], kind);
+    assert.deepEqual([firsts, later], [['n1'], []]);
+  }
+});
+
+test('what never left the phone is worked out anew when it goes, each in its turn', async () => {
+  const w = setup(() => UNSENT);
+  withRest(w.waiting);
+  await w.waiting.change(MOVE);
+  await w.waiting.change(SECOND);
+  assert.deepEqual((await w.waiting.list()).map((i) => [i.id, i.sent, i.action.rest]), [['n1', false, undefined], ['n2', false, undefined]]);
+  const after = w.make();
+  const firsts = withRest(after);
+  w.asked.length = 0;
+  w.state.answer = (path, a) => ({ ok: true, dayFile: 'none', events: [{ calendar: 'c', id: 'gym', was: a.etag, etag: `"${a.id}"` }] });
+  await after.flush();
+  assert.deepEqual(firsts, ['n1', 'n2']);
+  assert.deepEqual(w.asked.map((a) => [a.id, a.etag, a.rest.n]), [['n1', '"1"', 1], ['n2', '"n1"', 2]]);
+});
+
+test('one that an older version of the app left here may have been sent: it goes as it is', async () => {
+  const w = setup(ok);
+  await w.store.add({ id: 'n1', path: 'change', action: MOVE, refused: null, fileTries: 0, createdAt: 1 });
+  const firsts = withRest(w.waiting);
+  await w.waiting.flush();
+  assert.deepEqual([firsts, w.asked], [[], [{ path: 'change', ...MOVE }]]);
+});
+
+test('`first` can answer itself: then nothing goes out, and a reason to wait is one here too', async () => {
+  const w = setup(ok);
+  let given = OFF;
+  const heard = [];
+  w.waiting.listen((item, answer) => { heard.push([item.id, answer]); }, () => given);
+  assert.equal((await w.waiting.change(MOVE)).waiting, true);
+  given = { ok: true, events: [], rest: 'none', dayFile: 'none' };
+  await w.waiting.flush();
+  assert.deepEqual([heard, w.asked, await w.waiting.list()], [[['n1', given]], [], []]);
+});
+
+test('what the app asked for by itself is not told when it is refused', async () => {
+  const w = setup(() => OFF);
+  await w.waiting.change({ id: 'n2', kind: 'repair', calendar: 'c', after: 'n1' });
+  w.state.answer = () => ({ ok: false, kind: 'bad' });
+  await w.waiting.flush();
+  assert.deepEqual(await w.store.all(), []);
+});
+
+// ---------- when it is over ----------
+
+test('a change is over when its day file is written; one that failed goes again with the same words first', async () => {
+  const w = setup((p, a) => ({ ...ok(p, a), rest: 'left', dayFile: 'failed' }));
+  const over = [];
+  const listen = (waiting) => waiting.listen(() => {}, ({ action }) => ({ ...action, rest: REST }), (item, answer) => { over.push([item.id, item.action.rest, answer.rest, answer.dayFile]); });
+  listen(w.waiting);
+  await w.waiting.change(MOVE);
+  assert.deepEqual(over, []);
+  w.state.answer = () => ({ ok: false, kind: 'busy' });
+  await w.waiting.flush();
+  assert.deepEqual(over, []);
+  const after = w.make();
+  listen(after);
+  w.state.answer = (p, a) => ({ ...ok(p, a), rest: 'left', dayFile: 'none' });
+  await after.flush();
+  assert.deepEqual(over, [['n1', REST, 'left', 'none']]);
+  for (const a of w.asked) assert.deepEqual(a, w.asked[0]);
+  assert.deepEqual(await w.store.all(), []);
+});
+
+test('it is over too when its file is given up, and at once when there is nothing to wait for', async () => {
+  const w = setup((p, a) => ({ ...ok(p, a), dayFile: 'failed' }));
+  const over = [];
+  w.waiting.listen(() => {}, undefined, (item) => { over.push(item.id); });
+  await w.waiting.change(MOVE);
+  await settle(); // that round has ended
+  for (let n = 0; n < 2; n++) await w.waiting.flush();
+  assert.deepEqual(over, []);
+  await w.waiting.flush();
+  assert.deepEqual(over, ['n1']);
+  w.state.answer = ok;
+  await w.waiting.change({ ...MOVE, id: 'n2' });
+  w.state.answer = () => ({ ok: false, kind: 'changed' });
+  await w.waiting.change({ ...MOVE, id: 'n3' });
+  assert.deepEqual(over, ['n1', 'n2']);
+});

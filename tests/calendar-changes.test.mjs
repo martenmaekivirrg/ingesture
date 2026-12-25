@@ -1,6 +1,6 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { createCalendarChanges, sayAnswer } from '../calendar-changes.mjs';
+import { createCalendarChanges, SAY, sayAnswer } from '../calendar-changes.mjs';
 import { joinDay } from '../lib/events.mjs';
 
 const DAY = '2026-12-23';
@@ -37,7 +37,7 @@ function planned(start, end, state = 'open', title = 'Gym') {
 
 // Everything around the module, pretended. `answers` are given in their order; without one Google says
 // yes. `hold: true`: nothing is answered before `answerNow`.
-function setup({ answers = [], choice = 'one', now = NOON, hold = false, refused = [], ticks = {}, items = [], loaded = true, list = refused } = {}) {
+function setup({ answers = [], choice = 'one', now = NOON, hold = false, refused = [], ticks = {}, items = [], loaded = true, list = refused, rest = null, breaks = null, signedIn = true, can = true } = {}) {
   const w = { sent: [], undone: [], lines: [], asked: [], drawn: [], saves: [], dropped: [], forgotten: [], ticks, items, loaded, waiting: [] };
   const reply = () => {
     const answer = answers.shift() ?? OK;
@@ -46,7 +46,12 @@ function setup({ answers = [], choice = 'one', now = NOON, hold = false, refused
   };
   w.answerNow = async (a) => { w.waiting.shift()(a); await settle(); };
   const store = {
-    calendars: CALENDARS,
+    calendars: CALENDARS, signedIn,
+    can: () => can,
+    restOf: () => rest,
+    preview: () => rest,
+    marks: () => new Map(),
+    events: () => (w.loaded ? [] : null),
     change(action) { w.sent.push(action); return { id: `a${w.sent.length}`, done: reply() }; },
     undo(id) { w.undone.push(id); return reply(); },
     refused: async () => refused,
@@ -70,7 +75,7 @@ function setup({ answers = [], choice = 'one', now = NOON, hold = false, refused
   };
   w.line = () => { const { text, kind, undo } = w.lines.at(-1); return [text, kind, !!undo]; };
   w.changes = createCalendarChanges({
-    store, files, setStatus, waiting: { list: async () => { if (!list) throw new Error('no database'); return list; } }, who: () => MINE, now: () => now,
+    store, files, setStatus, breaksOf: () => breaks, waiting: { list: async () => { if (!list) throw new Error('no database'); return list; } }, who: () => MINE, now: () => now,
     ask: async (entry, options) => { w.asked.push(options); return typeof choice === 'function' ? choice() : choice; },
     dropWaiting: (d, item) => w.dropped.push(`${d}/${item.id}`),
     onChange: (what) => w.drawn.push(what),
@@ -885,4 +890,72 @@ test('clear, for signing out, leaves no note and no mark that waits for an undo'
   await settle();
   w.changes.clear();
   assert.deepEqual([w.ticks, w.saves, notes()], [{}, [], []]);
+});
+
+// ---------- the rest of the day ----------
+
+const restWith = (blocks, back = 0) => ({ blocks: Array(blocks).fill({}), out: [], back: Array(back).fill({}), fill: [] });
+
+test('the line says how many others moved, and then what the move breaks', async () => {
+  const said = async (how, to = { day: DAY, start: '18:00' }) => {
+    const w = setup(how);
+    await w.changes.place(planned('16:00', '17:00'), { ...to, onTop: ['Film'] });
+    return w.lines[0].text;
+  };
+  assert.equal(await said({ rest: restWith(2, 1), breaks: [] }), 'Gym moved to 18:00, 3 others moved');
+  assert.equal(await said({ rest: restWith(1), breaks: ['30 minutes after dinner'] }), 'Gym moved to 18:00, 1 other moved, 30 minutes after dinner');
+  assert.equal(await said({ breaks: ['past 23:00', 'on top of Shower', 'on top of Film'] }), 'Gym moved to 18:00, past 23:00, on top of Shower and Film');
+  assert.equal(await said({ breaks: [] }), 'Gym moved to 18:00');
+  assert.equal(await said({}), 'Gym moved to 18:00, on top of Film'); // nobody has looked: an older service
+});
+
+test('a repair sends one, with an Undo; with nothing to do it only says so', async () => {
+  const none = setup();
+  assert.equal(none.changes.repair(DAY), 'The day fits as it is.');
+  assert.equal(none.sent.length, 0);
+  const w = setup({ rest: restWith(2) });
+  assert.equal(w.changes.repair(DAY), undefined);
+  assert.deepEqual([w.sent[0].kind, w.sent[0].days], ['repair', [DAY]]);
+  assert.deepEqual(w.line(), ['The day is in order, 2 moved', 'ok', true]);
+  w.lines.at(-1).undo();
+  assert.deepEqual(w.undone, ['a1']);
+});
+
+test('Done ends the block at the tap, tells of the rest, and can be taken back', async () => {
+  const w = setup({ rest: restWith(2) });
+  w.changes.end(planned('11:00', '12:30', 'open', 'Dinner'), { at: '12:00', began: '10:50' });
+  const { kind, calendar, event, ended, began } = w.sent[0];
+  assert.deepEqual({ kind, calendar, event, ended, began }, { kind: 'done', calendar: 'schedule', event: 'g', ended: `${DAY}T12:00`, began: `${DAY}T10:50` });
+  assert.deepEqual(w.line(), ['Dinner done, 2 others moved', 'ok', true]);
+  w.lines.at(-1).undo();
+  assert.deepEqual([w.undone, w.lines.at(-1).text], [['a1'], 'Dinner is back as it was']);
+});
+
+test('a Done that Google cannot be told of is a plain tick', () => {
+  const item = lineOf('e2', '11:00', '12:30', 'Dinner');
+  const w = setup({ items: [item], signedIn: false });
+  w.changes.end({ day: DAY, block: item, event: null, title: 'Dinner', start: '11:00', end: '12:30' }, { at: '12:00' });
+  assert.deepEqual([w.sent, w.ticks.e2.state, w.line()], [[], 'done', ['Dinner done. Sign in to the calendar to move the rest.', 'ok', true]]);
+  w.lines.at(-1).undo();
+  assert.deepEqual(w.ticks, {});
+  const older = setup({ items: [item], can: false });
+  older.changes.end(planned('11:00', '12:30', 'open', 'Dinner'), { at: '12:00' });
+  assert.deepEqual([older.sent, older.line()], [[], ['Dinner done', 'ok', true]]);
+});
+
+test('a day that has not been read is not said to fit', () => {
+  const w = setup({ loaded: false });
+  assert.equal(w.changes.repair(DAY), SAY.dayUnknown);
+  assert.deepEqual([w.sent.length, w.lines.length], [0, 0]);
+});
+
+test('what a repair leaves without room is said too', () => {
+  const items = [lineOf('e3', '18:00', '19:00', 'Essay'), lineOf('e4', '19:00', '20:00', 'Math')];
+  const out = (...ids) => ({ blocks: [{}, {}], out: ids.map((id) => ({ block: `${DAY}/${id}` })), back: [], fill: [] });
+  const one = setup({ items, rest: out('e3') });
+  one.changes.repair(DAY);
+  assert.equal(one.line()[0], 'The day is in order, 2 moved, no room for Essay');
+  const two = setup({ items, rest: out('e3', 'e4') });
+  two.changes.repair(DAY);
+  assert.equal(two.line()[0], 'The day is in order, 2 moved, no room for 2');
 });

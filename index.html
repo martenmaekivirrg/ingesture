@@ -48,6 +48,7 @@
           <button id="year-next" class="icon-btn" type="button" aria-label="Next year"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 6 6 6-6 6"/></svg></button>
         </div>
       </div>
+      <button id="done-now" class="plain done-now" type="button" hidden><span></span></button>
       <section id="agenda" class="agenda" hidden>
         <button id="agenda-toggle" type="button" aria-expanded="false" aria-controls="agenda-body"><span></span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
         <div id="agenda-body" hidden>
@@ -188,6 +189,14 @@
         <p id="talk-empty" class="talk-empty quiet" hidden>Tell the planner what changes, or ask your notes something. Turn on Ingest to put a thought into your vault.</p>
         <div id="asks" class="asks">
           <section id="day-questions" class="ask-card" hidden></section>
+          <section id="no-room" class="ask-card" aria-labelledby="no-room-text" hidden>
+            <h2 id="no-room-text"></h2>
+            <div class="two">
+              <button id="no-room-day" class="plain" type="button">Another day</button>
+              <button id="no-room-leave" class="plain" type="button">Leave it out</button>
+              <button id="no-room-skip" class="plain" type="button">Skip</button>
+            </div>
+          </section>
           <section id="why" class="ask-card" aria-labelledby="why-heading" hidden>
             <h2 id="why-heading"></h2>
             <p id="why-text"></p>
@@ -201,15 +210,20 @@
           <section id="suggestion" class="ask-card" aria-labelledby="suggestion-label" hidden>
             <h2 id="suggestion-label">Suggestion</h2>
             <p id="suggestion-text"></p>
+            <p id="suggestion-note" hidden></p>
+            <dl id="suggestion-change" hidden>
+              <div><dt>Old</dt><dd id="suggestion-old"></dd></div>
+              <div><dt>New</dt><dd id="suggestion-new"></dd></div>
+            </dl>
             <form id="suggestion-form" class="ask-form" hidden>
               <label class="visually-hidden" for="suggestion-answer">Your version</label>
-              <textarea id="suggestion-answer" rows="3" maxlength="400" autocomplete="off"></textarea>
+              <textarea id="suggestion-answer" rows="3" maxlength="2000" autocomplete="off"></textarea>
               <button id="suggestion-send" class="do" type="submit" disabled>Send</button>
             </form>
             <div class="two">
-              <button id="suggestion-yes" class="do" type="button">Yes</button>
+              <button id="suggestion-yes" class="do" type="button">Apply</button>
               <button id="suggestion-edit" class="plain" type="button" aria-expanded="false" aria-controls="suggestion-form">Edit</button>
-              <button id="suggestion-no" class="plain" type="button">No</button>
+              <button id="suggestion-no" class="plain" type="button">Not now</button>
             </div>
           </section>
           <details id="review" class="ask-card review" hidden>

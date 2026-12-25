@@ -15,19 +15,22 @@ import { isoWeek, weekDays, daySource, weekRange, MONTHS } from './lib/week.mjs'
 import { bone, boneHeight } from './lib/bone.mjs';
 import { minutes, duration, shortTitle, titleDetail, endOf, headline, gaps, freeTimes, isOver, matters, nextFree, eventTimes } from './lib/day.mjs';
 import { createLearned } from './learned.mjs';
-import { createBlockSheet, hasLogger } from './block-sheet.mjs';
+import { createBlockSheet, hasLogger, workoutDraft } from './block-sheet.mjs';
 import { parseGoal, goalRequest } from './lib/goals.mjs';
 import { EASE, isCalm } from './shell.mjs';
 import { createWeekView, isMain } from './week-view.mjs';
 import { createMonthView } from './month-view.mjs';
 import { createYearView } from './year-view.mjs';
 import { createGoalsView } from './goals-view.mjs';
-import { createDayFiles, COPY, shortDay, dayName, dayInText, splitItem, isAside, nowTallinn } from './day-files.mjs';
+import { createDayFiles, COPY, shortDay, dayName, dayInText, splitItem, isAside, nowTallinn, readJson, writeJson } from './day-files.mjs';
 import { createRequestsOut } from './requests-out.mjs';
 import { createCalendarChanges, SAY, SKIP_BY_SERVICE, undoOf } from './calendar-changes.mjs';
 import { createEventForm } from './event-form.mjs';
 import { createDrag } from './drag.mjs';
 import { lying } from './lib/drag.mjs';
+import { NO_ROOM, createRepair, withMarks } from './lib/repair-day.mjs';
+import { createNoRoom } from './no-room.mjs';
+import { beganOf, stillGoing, toEnd } from './lib/done.mjs';
 
 export { COPY };
 
@@ -42,6 +45,8 @@ const READING_MS = 500; // a read that is over sooner shows no line, or it would
 const MOST_AT_TOP = 0.6; // how much of the view the week's strips or the month's grid may keep
 const FINDING = 'Looking for it in your calendar…';
 const FILE_LATER_MS = 4000; // the calendar service writes the day file after its answer, in a second or two
+const KEEPS_LINE_MS = 60000; // about as long as Undo is offered
+const TWICE_MS = 800; // a second tap on Done so soon is not meant for the block it names by then
 const TOUCH_MS = 350; // a little longer than it takes to hold a block (drag.mjs)
 // Under the day each view lies on the one it was opened from; this is how deep, and where Back leads.
 const DEPTH = { day: 0, week: 1, goals: 2, month: 2, year: 3 };
@@ -69,11 +74,11 @@ function shape(entry, high) {
  *   store: see calendar-store.mjs; its onChange and onAnswer are for calendarChanged and calendarAnswered below.
  *   waiting: the list the store sends through (lib/calendar-queue.mjs).
  */
-export function createScheduleTab({ getSettings, fetchFn, enqueueRequest, setStatus, dropUndo, onRequests, onDraw, store, waiting }) {
+export function createScheduleTab({ getSettings, fetchFn, enqueueRequest, setStatus, dropUndo, onRequests, onDraw, onApply, store, waiting }) {
   const app = document.getElementById('app');
   const q = (sel) => app.querySelector(sel);
   const el = {
-    bar: q('.bar'), lead: q('#lead'), today: q('#today'), huge: q('#huge'), headline: q('#headline'), subline: q('#subline'),
+    bar: q('.bar'), lead: q('#lead'), today: q('#today'), huge: q('#huge'), headline: q('#headline'), subline: q('#subline'), done: q('#done-now'),
     arrows: q('#week-arrows'), prev: q('#week-prev'), next: q('#week-next'),
     agenda: q('#agenda'), agendaToggle: q('#agenda-toggle'), agendaBody: q('#agenda-body'), agendaList: q('#agenda-list'), openGoals: q('#open-goals'),
     dayView: q('#day-view'), dayHome: q('#day-home'), day: q('#day'), items: q('#schedule-items'), empty: q('#day-empty'), missing: q('#day-missing'), refusals: q('#refusals'), newEvent: q('#new-event'), newHome: q('#new-event-home'), draft: q('#day-draft'),
@@ -129,7 +134,7 @@ export function createScheduleTab({ getSettings, fetchFn, enqueueRequest, setSta
     setStatus(text, kind, options);
   }
   const changes = createCalendarChanges({
-    store, waiting, files, setStatus: say, ask, reopen, who: () => store.email, dropWaiting: requests.dropWaiting,
+    store, waiting, files, setStatus: say, ask, reopen, breaksOf: (id) => repair.breaksOf(id), who: () => store.email, dropWaiting: requests.dropWaiting,
     // With `writing` the file is corrected in a moment: calendarAnswered() has set the time for that.
     onChange(what) {
       for (const d of what?.days ?? []) touchedDays.add(d);
@@ -139,7 +144,15 @@ export function createScheduleTab({ getSettings, fetchFn, enqueueRequest, setSta
   });
 
   // "Why did you move this?" and the learned rules; an answer is a request like any other.
-  const learned = createLearned({ root: app, getSettings, fetchFn, setStatus, send: (text) => request(text), onChange: () => onDraw() });
+  const learned = createLearned({ root: app, getSettings, fetchFn, setStatus, send: (text) => request(text), onChange: () => onDraw(), onApply });
+
+  // What else changes with a change of his: the store asks, at every draw while one waits.
+  const repair = createRepair({
+    clock: () => nowParts(), parsedOf: (d) => files.parsed(d), ticksOf: (d) => files.ticks(d),
+    stateOf: (d, item, event) => markNow(d, item, files.ticks(d)[item.id], event),
+  });
+  const noRoom = createNoRoom({ root: app, onChoose: answerNoRoom });
+  let withoutRoom = []; // the blocks that wait for his answer
 
   const eventForm = createEventForm({
     setStatus,
@@ -147,7 +160,9 @@ export function createScheduleTab({ getSettings, fetchFn, enqueueRequest, setSta
   });
   const sheet = createBlockSheet({
     eventForm,
-    getSettings, fetchFn, setStatus, setDone: (d, item) => markDone(d, item),
+    getSettings, fetchFn, setDone: (d, item) => markDone(d, item), end: endSession,
+    // The line that says what moved after Finish, with its Undo, stays when the session is saved as well.
+    setStatus(text, kind, options) { if (kind !== 'ok' || Date.now() - sessionEnded > KEEPS_LINE_MS) setStatus(text, kind, options); },
     close: () => { focusOn(null); },
     grew: () => { if (!focus?.page) fit(); },
   });
@@ -168,7 +183,7 @@ export function createScheduleTab({ getSettings, fetchFn, enqueueRequest, setSta
   function markNow(d, item, tick, event) {
     const move = requests.pendingMove(d, item);
     if (move?.to) return 'moved';
-    if (tick) return tick.state;
+    if (tick && tick.state !== 'left') return tick.state; // one he left out has no place, as before
     const known = event !== undefined && changes.markOf({ day: d, block: item, event });
     if (known) return known;
     return move && isAside(item.state) ? 'open' : item.state;
@@ -260,8 +275,11 @@ export function createScheduleTab({ getSettings, fetchFn, enqueueRequest, setSta
   // line in the file. Of those only the planner's own, whose line is still to come, are not of the kind 'event'.
   function readDay(d, today, now) {
     const draft = draftItems(d);
-    const parsed = draft ? null : files.parsed(d);
     const ticks = files.ticks(d);
+    const file = draft ? null : files.parsed(d);
+    const marks = store.marks();
+    for (const i of file?.items ?? []) if (i.state === marks.get(`${d}/${i.id}`)?.state) store.filed(`${d}/${i.id}`);
+    const parsed = withMarks(file, d, marks, ticks);
     const blocks = draft ?? (parsed?.items ?? []).filter((i) => i.section !== 'goals');
     const events = eventsNear(d);
     const byLabel = new Map();
@@ -372,6 +390,7 @@ export function createScheduleTab({ getSettings, fetchFn, enqueueRequest, setSta
     drawHeader(todays, today, now);
     drawEvening(todays, today, now);
     drawQuestions(todays.parsed);
+    drawNoRoom(todays, today, now);
     drawNav(todays, now);
     learned.draw();
     el.page.hidden = !focus?.page;
@@ -462,8 +481,62 @@ export function createScheduleTab({ getSettings, fetchFn, enqueueRequest, setSta
     return undefined;
   }
 
+  // ---------- Done ----------
+
+  let ending = null; // the block that the button in the header names
+  let endedTap = 0;
+  function drawDone(todays, today, now) {
+    ending = mode === 'day' && isRead(today) ? toEnd(todays.list, now) : null;
+    el.done.hidden = !ending;
+    if (ending) el.done.firstChild.textContent = `${shortTitle(ending.title)} done`;
+  }
+  /** He is done with this block of today's: now. */
+  function end(e, list) {
+    noteChange(e);
+    const wrong = changes.end(forGoogle(e), { at: nowParts().now, began: beganOf(list, e) });
+    if (wrong) setStatus(wrong, 'error');
+  }
+  el.done.addEventListener('click', () => {
+    if (!ending || Date.now() - endedTap < TWICE_MS) return;
+    endedTap = Date.now();
+    const { today, now } = nowParts();
+    end(ending, readDay(today, today, now).list);
+  });
+
+  let sessionEnded = 0;
+  /** Finish workout and Save session: they end the block too, when it is the one he is in and Google can be told. */
+  function endSession(d, item) {
+    const { today, now } = nowParts();
+    if (d !== today) return;
+    const { list } = readDay(today, today, now);
+    const e = list.find((x) => x.item?.id === item.id && !x.copy);
+    if (!e || e.mark !== 'open' || !changes.canEnd(e) || !(isRunning(e, now) || toEnd(list, now)?.id === e.id)) return;
+    sessionEnded = Date.now();
+    end(e, list);
+  }
+  const NOT_ON_KEY = 'ingesture.not-going-on'; // workouts he took an extension of back from
+  const wentOn = new Set();
+  /** A workout whose time is up while he still ticks sets gets half an hour more (lib/done.mjs). */
+  function goOnIfStillGoing() {
+    if (!store.signedIn || !store.can('rest') || drag.holding || document.visibilityState !== 'visible') return;
+    const { today, now } = nowParts();
+    if (!isRead(today)) return;
+    for (const e of readDay(today, today, now).list) {
+      if (e.mark !== 'open' || e.item?.routine !== 'gym' || !e.item.split || !e.event || e.copy || e.draft || e.pieces !== 1) continue;
+      const key = `${today}/${e.item.id}`;
+      const refused = readJson(NOT_ON_KEY) ?? [];
+      const draft = workoutDraft(today, e.item.split);
+      const end = stillGoing({ entry: e, draft: draft && { ...draft, undone: refused.includes(key) }, now: Date.now(), today });
+      if (!end || wentOn.has(`${key} ${end}`)) continue; // the day is drawn again while it is on its way
+      wentOn.add(`${key} ${end}`);
+      changes.goOn(forGoogle(e), end, () => writeJson(NOT_ON_KEY, [...refused, key].slice(-20)));
+    }
+  }
+  const isRunning = (e, now) => e.day === nowParts().today && !!e.start && e.start < now && e.end > now;
+
   function drawHeader(todays, today, now) {
     const inWeek = mode === 'week';
+    drawDone(todays, today, now);
     const [y, m, d] = today.split('-').map(Number);
     el.bar.hidden = mode !== 'day';
     el.arrows.hidden = el.weekFocus.hidden = !inWeek;
@@ -471,7 +544,7 @@ export function createScheduleTab({ getSettings, fetchFn, enqueueRequest, setSta
     el.yearArrows.hidden = mode !== 'year';
     el.openGoals.hidden = !inWeek;
     const goals = (todays.parsed?.items ?? []).filter((i) => i.section === 'goals').map((i) => ({ ...i, state: files.ticks(today)[i.id]?.state ?? i.state }));
-    const steps = matters(goals, inWeek ? [] : todays.list);
+    const steps = matters(goals, inWeek ? [] : [...todays.list, ...todays.unplaced ?? []], inWeek ? [] : todays.parsed?.matters);
     if (mode === 'goals') {
       const n = goalNotes?.filter((g) => g.status !== 'done').length;
       el.huge.textContent = '';
@@ -626,6 +699,32 @@ export function createScheduleTab({ getSettings, fetchFn, enqueueRequest, setSta
     el.questions.hidden = !questions.length;
   }
 
+  // What lost its place to another change, today or on a day he looks at: it waits for his answer in the chat.
+  function drawNoRoom(todays, today, now) {
+    const tomorrow = addDays(today, 1);
+    if (store.can('rest') && !files.has(tomorrow)) beside.add(tomorrow); // when he gets up says how late today may end
+    withoutRoom = [...new Set([today, tomorrow, day])].filter((d) => d >= today && files.has(d)).flatMap((d) => (
+      (d === today ? todays : d === day ? view : readDay(d, today, now)).unplaced
+        .filter(({ item }) => item.why === NO_ROOM && !item.left && !item.fill && !requests.pendingMove(d, item))
+        .map((e) => ({ ...e, when: d === today || d === tomorrow ? dayInText(d, today) : `on ${dayInText(d, today)}` }))));
+    noRoom.show(withoutRoom);
+  }
+
+  /** Another day is a request to the planner, which finds the time; left out is no skip. */
+  function answerNoRoom(e, choice) {
+    const { item, shown, day: d } = e;
+    if (choice === 'day') {
+      const wrong = requests.moveBlock(item, shown, addDays(d, 1), '', true, d);
+      if (wrong) setStatus(wrong, 'error');
+      return;
+    }
+    const undo = requests.keepFor(item, d);
+    const held = `${Date.now()} ${item.id}`;
+    undo.gone = () => files.release(held);
+    setTick(item, choice === 'skip' ? 'skipped' : 'left', undefined, { held, d, shown });
+    setStatus(`${shortTitle(e.title)} ${choice === 'skip' ? 'skipped' : `left out ${e.when}`}`, 'ok', { undo });
+  }
+
   // ---------- a block ----------
 
   const capital = (t) => t.charAt(0).toUpperCase() + t.slice(1);
@@ -658,9 +757,10 @@ export function createScheduleTab({ getSettings, fetchFn, enqueueRequest, setSta
     if (e.state === 'unplaced') return [[e.start && `Was ${e.start}`, 'no place yet'].filter(Boolean).join(', '), capital(e.item.why ?? '')];
     const note = noteOf(e);
     const reason = files.ticks(e.day)[e.id]?.reason ?? e.item?.reason;
+    const put = e.state === 'open' && e.item ? [e.item.asked && `You put it at ${e.item.asked}`, capital(e.item.why ?? '')] : [];
     const more = e.draft && e.item ? 'Draft from the week plan' : e.state === 'done' ? (e.mark === 'done' ? 'Done' : 'Counted as done')
       : e.state === 'skipped' ? `You skipped it${reason ? `: ${reason}` : ''}` : capital(note);
-    return [time, more, copy, titleDetail(e.title)];
+    return [time, more, ...put, copy, titleDetail(e.title)];
   }
 
   const across = (e, now, high) => {
@@ -744,7 +844,7 @@ export function createScheduleTab({ getSettings, fetchFn, enqueueRequest, setSta
     if (google) {
       return {
         ...(e.can.remove ? { onSkip: (mail) => handOver(e, () => changes.remove(forGoogle(e), { mail })), skipLabel: item || e.event.block ? 'Skip' : 'Remove' } : {}),
-        ...(item && state !== 'done' && e.day <= today ? { onDid: tap('done', 'done') } : {}),
+        ...(item && state !== 'done' && e.day <= today ? { onDid: e.mark === 'open' && isRunning(e, now) && changes.canEnd(e) ? () => end(e, view.list) : tap('done', 'done') } : {}),
         ...(e.can.move || e.can.days ? moveInGoogle(e, ended) : {}),
         ...(e.can.remove && e.event.guests ? { guests: e.event.guests } : {}),
         ...(e.can.text ? { edit: wordsOf(e) } : {}),
@@ -1346,9 +1446,9 @@ export function createScheduleTab({ getSettings, fetchFn, enqueueRequest, setSta
   function moveChoice(item, shown, unsettled) {
     const date = new Date();
     const today = todayTallinn(date);
-    // Clear of what is fixed today; the routine moves the rest around it.
+    // Clear of what is fixed today and what he placed himself; the routine moves the rest around it.
     const busy = readDay(today, today, nowTallinn(date)).list
-      .filter((e) => e.start && (!e.item || (e.item.fixed && e.item.state === 'open')) && !(day === today && e.id === item.id));
+      .filter((e) => e.start && (!e.item || ((e.item.fixed || e.item.asked) && e.item.state === 'open')) && !(day === today && e.id === item.id));
     const start = unsettled && shown.start ? freeStart(nowTallinn(date), shown.start, shown.end, busy) : shown.start;
     return {
       today,
@@ -1366,6 +1466,7 @@ export function createScheduleTab({ getSettings, fetchFn, enqueueRequest, setSta
   // A logger saved a session: the block counts as done, whatever he had said about it before. The
   // logger may tell it days later, so the block is looked up in its day as it is now.
   function markDone(d, item) {
+    if (store.marks().get(`${d}/${item.id}`)?.state === 'done') return; // it has ended in the calendar, which tells the file
     setTick(files.parsed(d)?.items.find((i) => i.id === item.id) ?? item, 'done', undefined, { d });
   }
 
@@ -1376,6 +1477,7 @@ export function createScheduleTab({ getSettings, fetchFn, enqueueRequest, setSta
   // `held`: names the Undo this waits for. A save would write over the planner's mark and its reason,
   // and the app may not write those back, so it saves only once Undo has gone.
   function setTick(item, state, reason, { redraw = true, held, d = day, shown } = {}) {
+    if (store.marks().get(`${d}/${item.id}`)?.state === 'done') store.filed(`${d}/${item.id}`); // this is newer
     requests.dropLater(d, item);
     const before = files.ticks(d)[item.id];
     const clean = state === 'skipped' ? (reason ?? before?.reason ?? item.reason ?? '').replace(/\s+/g, ' ').trim() : '';
@@ -1431,6 +1533,7 @@ export function createScheduleTab({ getSettings, fetchFn, enqueueRequest, setSta
     lookAtPlans();
     if (mode === 'year' && !hoursOf.has(year)) readHours(year); // he has signed in, or has a connection again
     lookBeside();
+    goOnIfStillGoing(); // at opening, the calendar is here only now
     if (nowAt === null || mode !== 'day' || focus || drag.holding || touched || el.dayView.scrollTop !== nowAt) return;
     showNow();
     nowAt = el.dayView.scrollTop;
@@ -1613,6 +1716,7 @@ export function createScheduleTab({ getSettings, fetchFn, enqueueRequest, setSta
     if (dayPassed() && !isBusy()) newDay();
     else if (turned && mode !== 'day' && !openDay) { day = today; newDay(); }
     else if (day !== null) draw();
+    goOnIfStillGoing();
     lastToday = today;
     clock = setTimeout(tick, 60000 - (Date.now() % 60000));
   }
@@ -1620,6 +1724,8 @@ export function createScheduleTab({ getSettings, fetchFn, enqueueRequest, setSta
 
   return {
     depth, back, savePending, request,
+    /** Puts today in order at once; `said` gets the line about it. Else gives why not, or that it fits. */
+    reorganize: (said) => changes.repair(nowParts().today, said),
     /** His calendar is not as it was on screen. */
     calendarChanged,
     /** Google has done the change with this id; for an undo, `of` is the change it took back. */
@@ -1637,7 +1743,13 @@ export function createScheduleTab({ getSettings, fetchFn, enqueueRequest, setSta
     /** He has signed out of his calendar: what was written down about his changes goes. */
     signedOut() { leave(); changes.clear(); eventForm.forget(); hoursOf.clear(); draw(); },
     /** How many questions wait for his answer: in today's notes, and from the planner. */
-    get waiting() { return el.questions.querySelectorAll('p').length + learned.waiting; },
+    get waiting() { return el.questions.querySelectorAll('p').length + withoutRoom.length + learned.waiting; },
+    /** For useRepair() of the calendar store: what else changes with a change, and the day files that takes. */
+    rest: repair.work,
+    readyFor(days, { again }) {
+      const all = [...new Set(days.flatMap((d) => [d, addDays(d, 1)]))];
+      return files.look(again ? all : all.filter((d) => !files.has(d)), { again });
+    },
     /** After Undo, or an answer to a question: what he pressed has gone from the line. */
     land() { if (!app.dataset.sheet) land(changed); },
     set sync(fn) { sync = fn; },

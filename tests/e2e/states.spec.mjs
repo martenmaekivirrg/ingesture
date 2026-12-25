@@ -137,6 +137,15 @@ test('the suggested time keeps clear of a fixed event', async ({ page }) => {
   await expect(page.locator('#move-start')).toHaveValue('23:00');
 });
 
+test('the suggested time keeps clear of a planned block he placed', async ({ page }) => {
+  // `fixed:yes` on a planned block is the old way of writing `asked:`.
+  await mockRepo(page, { [DAY]: FILE.replace('18:30–23:00 Party %%id:e6 fixed:yes%%', '18:30–23:00 Gym %%id:e6 routine:gym fixed:yes%%') });
+  await page.clock.setSystemTime(new Date('2026-11-28T16:00:00Z')); // 18:00 in Tallinn
+  await open(page);
+  await openBlock(page, 'Breakfast');
+  await expect(page.locator('#quick-time')).toHaveValue('23:00');
+});
+
 test('a move says where the block went, and the block stays in focus', async ({ page }) => {
   await mockRepo(page, { [DAY]: FILE });
   await open(page);

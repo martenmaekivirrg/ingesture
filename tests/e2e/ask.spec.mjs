@@ -101,8 +101,11 @@ test('an answer that arrives is counted in the footer and shown under its questi
   const files = {};
   await mockRepo(page, files);
   await page.goto('/');
+  // The app looks once right after sending. An answer it finds then, with the chat open, is not new.
+  const looked = page.waitForResponse((r) => decodeURIComponent(r.url()).includes(ANSWER_PATH));
   await say(page, QUESTION);
   await expect(message(page, QUESTION)).toContainText('Asked your notes.');
+  await (await looked).finished();
   files[ANSWER_PATH] = { text: ANSWER, sha: 'a1' };
   await page.reload();
   await expect(page.locator('#nav-chat')).toHaveText('1 new answer');
@@ -133,8 +136,11 @@ test('an answered question is still there offline after a reload', async ({ page
   const files = {};
   await mockRepo(page, files);
   await page.goto('/');
+  // The app looks once right after sending. An answer it finds then, with the chat open, is not new.
+  const looked = page.waitForResponse((r) => decodeURIComponent(r.url()).includes(ANSWER_PATH));
   await say(page, QUESTION);
   await expect(message(page, QUESTION)).toContainText('Asked your notes.');
+  await (await looked).finished();
   files[ANSWER_PATH] = { text: ANSWER, sha: 'a1' };
   await page.reload();
   await expect(page.locator('#nav-chat')).toHaveText('1 new answer');

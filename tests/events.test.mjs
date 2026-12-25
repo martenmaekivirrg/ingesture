@@ -590,3 +590,53 @@ test('a Pomodoro block that left stands where its first piece does', () => {
   const gone = pieces.map((e) => ({ ...e, start: e.start.replace('-23T', '-25T'), end: e.end.replace('-23T', '-25T'), block: '2026-12-25/c1' }));
   assert.deepEqual(leftDay({ day: '2026-12-23', had, events: gone.reverse() }), [{ id: 'e3', to: '2026-12-25', at: '19:00' }]);
 });
+
+// ---------- the rest of the day that waits with a change ----------
+
+const NUMBER = '0a1b2c3d-0000-4000-8000-000000000000';
+const REST = { blocks: [], out: [], back: [], fill: [] };
+const withRest = (rest, more = {}) => item({ id: NUMBER, kind: 'move', calendar: MINE, event: 'a', start: at('09:30'), end: at('10:30'), rest: { ...REST, ...rest }, ...more });
+const named = (event, block) => ({ event, etag: 'x', block: `${DAY}/${block}` });
+
+test('a change is shown with its rest: blocks moved whole, taken out, brought back and filled in', () => {
+  const events = [ev('a', '09:00', '10:00'), planned('g', 'e2', '10:00', '11:00'), planned('t', 'e4', '12:00', '13:00'), ...POMODORO];
+  const back = [{ block: `${DAY}/e5`, title: 'Letter · 2×25', start: at('14:00'), end: at('14:55') }, { block: `${DAY}/e6`, title: 'Walk', start: at('15:00'), end: at('15:30') }];
+  const act = withRest({ blocks: [{ ...named('g', 'e2'), start: at('10:45'), end: at('11:45') }, { ...named('w1', 'e3'), start: at('21:00'), end: at('21:55') }], out: [named('t', 'e4')], back, fill: [{ title: 'Extra reading', start: at('16:00'), end: at('16:30') }] });
+  const out = applyWaiting(events, [act], CALENDARS);
+  const own = NUMBER.replaceAll('-', '');
+  // The numbers are those that the service gives its events, so its answer takes their place.
+  assert.deepEqual(times(out), [
+    'a 12-23T09:30 12-23T10:30 waits', 'g 12-23T10:45 12-23T11:45 waits', 'w1 12-23T21:00 12-23T21:25 waits', 'w2 12-23T21:25 12-23T21:30 waits', 'w3 12-23T21:30 12-23T21:55 waits',
+    `${own}r4p1 12-23T14:00 12-23T14:25 waits`, `${own}r4p2 12-23T14:25 12-23T14:30 waits`, `${own}r4p3 12-23T14:30 12-23T14:55 waits`,
+    `${own}r5p1 12-23T15:00 12-23T15:30 waits`, `${own}r6p1 12-23T16:00 12-23T16:30 waits`,
+  ]);
+  assert.deepEqual(out.slice(5).map((e) => [e.title, e.calendar, e.block]), [
+    ['Letter', PLAN, `${DAY}/e5`], ['Break', PLAN, `${DAY}/e5`], ['Letter', PLAN, `${DAY}/e5`], ['Walk', PLAN, `${DAY}/e6`], ['Extra reading', PLAN, `${DAY}/f0a1b2c1`],
+  ]);
+  // Made already, and only the answer was lost.
+  assert.deepEqual(times(applyWaiting(out, [act], CALENDARS)), times(out));
+});
+
+test('a repair is only the rest, and an undo of it takes it all back', () => {
+  const events = [planned('g', 'e2', '10:00', '11:00'), planned('t', 'e4', '12:00', '13:00')];
+  const act = item({ id: NUMBER, kind: 'repair', calendar: 'schedule', rest: { ...REST, blocks: [{ ...named('g', 'e2'), start: `${NEXT}T00:15`, end: `${NEXT}T01:15` }], out: [named('t', 'e4')] } });
+  const [late, ...others] = applyWaiting(events, [act], CALENDARS);
+  assert.deepEqual([late.start, late.block, late.soon, others], [`${NEXT}T00:15`, `${DAY}/e2`, undefined, []], 'at night it is still that day\'s block');
+  assert.deepEqual(applyWaiting(events, [act, { id: 'u', path: 'undo', action: { id: 'u', of: NUMBER }, refused: null }], CALENDARS), events);
+  assert.deepEqual(applyWaiting(events, [act], []), events, 'nobody knows yet which calendar is the plan\'s');
+});
+
+test('a Done is shown with its real end', () => {
+  const done = (event, ended) => item({ id: NUMBER, kind: 'done', calendar: 'schedule', event, ended: at(ended) });
+  assert.deepEqual(times(applyWaiting([planned('g', 'e2', '19:30', '20:00')], [done('g', '20:25')], CALENDARS)), ['g 12-23T19:30 12-23T20:25 waits']);
+  // A Pomodoro block is cut again: what has not begun goes, and the running piece ends now; a longer one gets new pieces.
+  const [first] = POMODORO;
+  const early = applyWaiting(POMODORO, [done('w3', '17:28')], CALENDARS);
+  assert.deepEqual(early.map((e) => [e.id, e.title, e.end.slice(11)]), [['w1', first.title, '17:28']]);
+  const late = applyWaiting(POMODORO, [done('w1', '18:25')], CALENDARS);
+  assert.deepEqual(late.map((e) => [e.id, e.title, e.start.slice(11), e.end.slice(11)]).slice(3), [
+    [`${NUMBER.replaceAll('-', '')}p4`, 'Break', '17:55', '18:00'], [`${NUMBER.replaceAll('-', '')}p5`, first.title, '18:00', '18:25'],
+  ]);
+  assert.ok(late.every((e) => e.block === first.block && e.waits));
+  assert.deepEqual(applyWaiting(POMODORO, [done('w1', '17:00')], CALENDARS), POMODORO, 'before it began: the service says no');
+});

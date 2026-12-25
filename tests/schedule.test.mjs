@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { todayTallinn, addDays, dayPath, parseDay, setState, applyTicks, effectiveState, setEvening, cleanNote } from '../lib/schedule.mjs';
+import { todayTallinn, addDays, dayPath, parseDay, setState, applyTicks, effectiveState, setEvening, cleanNote, isEvening, isNightAfter } from '../lib/schedule.mjs';
 
 const FIXTURE = readFileSync(new URL('../fixtures/schedule/2026-11-28.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
@@ -380,4 +380,126 @@ test('the receipt is read, and its lines are no blocks', () => {
 test("skipping an old planner drop does not take over the planner's reason", () => {
   const drop = '- [-] 20:45–20:55 Night smoothie %%id:e12 routine:meal-prep skip:"party" by:planner%%\n';
   assert.equal(setState(drop, 'e12', 'skipped'), '- [-] 20:45–20:55 Night smoothie %%id:e12 routine:meal-prep%%\n');
+});
+
+// ---------- the marks a repair of the day needs ----------
+
+const one = (line) => parseDay(`${line}\n`).items[0];
+const header = (lines) => parseDay(['---', 'date: 2026-12-24', ...lines, '---', ''].join('\n'));
+
+test('parseDay reads every mark on a line', () => {
+  assert.deepEqual(one('- [x] 19:30–20:25 Dinner %%id:e7 routine:meal-prep pr:4 win:17:00-20:00,21:00-22:00 pc:yes after:e6 evening:yes asked:19:30 fill:yes began:19:30 ended:20:25 len:30%%'), {
+    id: 'e7', state: 'done', text: '19:30–20:25 Dinner', section: 'schedule', start: '19:30', end: '20:25', routine: 'meal-prep',
+    pr: 4, win: [{ start: '17:00', end: '20:00' }, { start: '21:00', end: '22:00' }], pc: true, after: 'e6', evening: true,
+    asked: '19:30', fill: true, began: '19:30', ended: '20:25', len: 30,
+  });
+});
+
+test('parseDay reads a priority with a half step', () => {
+  assert.equal(one('- [ ] 10:00–11:00 Essay %%id:e1 pr:3.5%%').pr, 3.5);
+});
+
+test('parseDay leaves out a mark that is not of its form', () => {
+  const plain = { id: 'e1', state: 'open', text: '10:00–11:00 Essay', section: 'schedule', start: '10:00', end: '11:00' };
+  for (const bad of [
+    'pr:0', 'pr:6', 'pr:5.5', 'pr:high', 'win:17:00', 'win:17:00-25:00', 'win:20:00-17:00', 'win:17:00-20:00,soon', 'pc:no',
+    'after:two words', 'evening:no', 'asked:6pm', 'asked:24:00', 'fill:no', 'began:9:00', 'ended:soon', 'len:0', 'len:half',
+  ]) {
+    assert.deepEqual(one(`- [ ] 10:00–11:00 Essay %%id:e1 ${bad}%%`), plain, bad);
+  }
+});
+
+test('parseDay: an old fixed planned block is one he asked for at its own start', () => {
+  const gym = one('- [ ] 18:00–19:30 Gym %%id:e1 routine:gym fixed:yes%%');
+  assert.equal(gym.asked, '18:00');
+  assert.equal('fixed' in gym, false);
+  assert.equal(one('- [ ] 18:00–19:00 Essay %%id:e1 goal:"Cambridge test" fixed:yes%%').asked, '18:00');
+});
+
+test('parseDay: asked wins over fixed, and an event he asked for stays fixed', () => {
+  const moved = one('- [ ] 18:00–19:30 Gym %%id:e1 routine:gym fixed:yes asked:17:00%%');
+  assert.equal(moved.asked, '17:00');
+  assert.equal('fixed' in moved, false);
+  const party = one('- [ ] 18:30–23:00 Party %%id:e6 fixed:yes%%');
+  assert.equal(party.fixed, true);
+  assert.equal('asked' in party, false);
+});
+
+test('parseDay: a fixed planned line without a time stays fixed', () => {
+  const gym = one('- [ ] Gym %%id:e1 routine:gym fixed:yes%%');
+  assert.equal(gym.fixed, true);
+  assert.equal('asked' in gym, false);
+});
+
+test('parseDay reads what the header says about the day', () => {
+  const d = header(['wake: 11:00', 'late_night: chill', 'until: 23:55', 'home: 15:05', 'away: 14:00-20:00', 'kind: study']);
+  assert.equal(d.wake, '11:00');
+  assert.equal(d.lateNight, 'chill');
+  assert.equal(d.until, '23:55');
+  assert.equal(d.home, '15:05');
+  assert.deepEqual(d.away, { start: '14:00', end: '20:00' });
+  assert.equal(d.kind, 'study');
+});
+
+test('parseDay leaves out header values that are missing or not of their form', () => {
+  for (const d of [header([]), header(['wake: noon', 'late_night: yes', 'until: 25:00', 'home: 3 pm', 'away: 20:00-14:00', 'kind: fun'])]) {
+    for (const key of ['wake', 'lateNight', 'until', 'home', 'away', 'kind']) assert.equal(key in d, false, key);
+    assert.deepEqual(d.matters, []);
+  }
+});
+
+test('parseDay reads at most three ids under ## Matters, without touching items or notes', () => {
+  const d = parseDay(`${FIXTURE}\n## Matters\n1. e1\n2. Cambridge-test\n3. e3\n3. e4\n`);
+  assert.deepEqual(d.matters, ['e1', 'Cambridge-test', 'e3']);
+  assert.deepEqual(d.items, parseDay(FIXTURE).items);
+  assert.equal(d.notes, parseDay(FIXTURE).notes);
+});
+
+const OLD_EVENING = [
+  '- [ ] 21:00–21:15 Meditation %%id:e1 routine:meditation%%',
+  '- [ ] 21:15–21:30 Journaling %%id:e2 routine:journaling%%',
+  '- [ ] 22:00–22:30 Reading: X %%id:e3 routine:reading%%',
+  '- [ ] 21:30–22:00 Extra reading: X %%id:e4 routine:reading%%',
+  '- [ ] 18:00–18:30 Reading: Y %%id:e5 routine:reading%%',
+  '- [ ] 22:30–23:00 Night smoothie %%id:e6 routine:meal-prep%%',
+].join('\n');
+
+test('isEvening: a file without the mark is read by routine and time', () => {
+  assert.deepEqual(parseDay(OLD_EVENING).items.map(isEvening), [true, true, true, false, false, false]);
+});
+
+test('isEvening: without the mark, a reading counts from 20:00 on and before 05:00', () => {
+  const at = (start, title = 'Reading: X') => isEvening(one(`- [ ] ${start}–${start.slice(0, 3)}59 ${title} %%id:e1 routine:reading%%`));
+  assert.deepEqual(['19:45', '20:00', '23:15', '00:15', '04:45', '05:00'].map((t) => at(t)), [false, true, true, true, true, false]);
+  assert.deepEqual(['20:00', '00:15'].map((t) => at(t, 'Extra reading: X')), [false, false]);
+});
+
+test('isEvening: only `evening:yes` is the mark, another value leaves the reading by routine on', () => {
+  const d = parseDay(`${OLD_EVENING}\n- [ ] 23:00–23:15 Stretching %%id:e7 routine:stretching evening:no%%`);
+  assert.deepEqual(d.items.map(isEvening), [true, true, true, false, false, false, false]);
+});
+
+test('isEvening: once a line of the file carries the mark, only the mark counts', () => {
+  const d = parseDay(`${OLD_EVENING}\n- [ ] 23:00–23:15 Stretching %%id:e7 routine:stretching evening:yes%%`);
+  assert.deepEqual(d.items.map(isEvening), [false, false, false, false, false, false, true]);
+});
+
+test('setState and applyTicks leave the marks as they are', () => {
+  const marks = 'routine:reading pr:2 win:17:00-20:00 pc:yes after:e6 evening:yes asked:18:00 fill:yes began:18:00 ended:18:30 len:30';
+  const line = `- [ ] 18:00–18:30 Extra reading: X %%id:e1 ${marks}%%\n`;
+  assert.equal(setState(line, 'e1', 'done'), line.replace('[ ]', '[x]'));
+  assert.equal(applyTicks(line, { e1: { state: 'skipped', reason: 'tired' } }).text, line.replace('[ ]', '[-]').replace('len:30', 'len:30 skip:"tired"'));
+});
+
+test('isNightAfter: which starts before five belong to the night after the day', () => {
+  const [plan, goal, asked] = [{ routine: 'tea' }, { goal: 'Learn' }, { fixed: true }];
+  assert.equal(isNightAfter('00:30', undefined, plan), true);
+  assert.equal(isNightAfter('00:30', '08:00', goal), true);
+  assert.equal(isNightAfter('04:30', '04:00', plan), false, 'he is up by then');
+  assert.equal(isNightAfter('04:00', '04:00', plan), false);
+  assert.equal(isNightAfter('04:30', undefined, asked), false, 'what he asked for stands on the date of the file');
+  assert.equal(isNightAfter('05:00', undefined, plan), false);
+  // An event without a line: only when he is up decides.
+  assert.equal(isNightAfter('00:30', undefined), true);
+  assert.equal(isNightAfter('04:30', '04:00'), false);
 });

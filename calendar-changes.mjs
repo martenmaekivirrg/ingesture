@@ -10,16 +10,18 @@ import { minutes, shortTitle } from './lib/day.mjs';
 import { isHour } from './lib/drag.mjs';
 import { applyWaiting, mainCalendar, onDay, plainText } from './lib/events.mjs';
 import { addDays, effectiveState, todayTallinn } from './lib/schedule.mjs';
-import { dateIn, dayInText, isAside, nowTallinn, readJson, writeJson } from './day-files.mjs';
+import { dateIn, dayInText, isAside, nowTallinn, readJson, splitItem, writeJson } from './day-files.mjs';
 
 const SKIPS_KEY = 'ingesture.skips'; // { '<day>/<line id>': the action that took it out }
 const NOTES_KEY = 'ingesture.calendar-notes'; // { action: how its block was before }, to put back after a refusal
 const KEEP_DAYS = 30; // as long as the service can take an action back
 const DAY_MS = 864e5;
 
+export const FITS = 'The day fits as it is.';
 export const SAY = {
   signIn: 'Sign in to the calendar in Settings.', // app.js makes a button of this sentence, and of the next one
   signInHere: 'Sign in to the calendar.',
+  dayUnknown: 'Today is not read yet.',
   noDay: 'That does not fit in one day.',
   tooLong: 'That text is too long for the calendar.',
   tooLate: 'That can no longer be taken back.',
@@ -33,6 +35,7 @@ export const SAY = {
   timePassed: 'That time has passed. Choose a later one.',
   session: 'Finish or clear the session first.',
   noAnswer: 'The calendar does not answer; it is sent again later.',
+  doneHere: (name) => `${name} done. Sign in to the calendar to move the rest.`,
   noLine: (name) => `${name} has ended and is not in this day's plan yet. Nothing was changed.`,
 };
 
@@ -157,12 +160,13 @@ const isNote = (n) => isDay(n?.day) && Array.isArray(n.keys) && Array.isArray(n.
  * @param {{ store: object, waiting: object, files: object, setStatus: Function, who(): string | null, now?(): Date,
  *   ask(entry: object, kind: 'move' | 'edit' | 'delete'): Promise<'one' | 'all' | null>,
  *   dropWaiting(day: string, item: object): void, reopen?(refusal: object): boolean,
- *   onChange(what?: { days: string[], writing: boolean }): void }} deps
+ *   onChange(what?: { days: string[], writing: boolean }): void, breaksOf?(id: string): string[] | null }} deps
  *   store: calendar-store.mjs. waiting: the list the store sends through (lib/calendar-queue.mjs). files: day-files.mjs. who: the email he is signed in with.
  *   ask: which of a repeating event he means; null when he left without saying.
  *   reopen: an edit or a new event was refused while he looks on, as refusals() has them: shows his words
  *   again and gives true, or false when he is busy with something else. Then it is one of the refusals().
  *   dropWaiting: takes the block's moves and skips that wait on the phone out of the next request.
+ *   breaksOf: what the change with this id breaks, in words; null when nobody has looked (lib/repair-day.mjs).
  *   onChange: draw again; with `days`, Google has answered and the service corrects these day files
  *   (`writing`: it goes on doing so after its answer).
  *
@@ -171,7 +175,7 @@ const isNote = (n) => isDay(n?.day) && Array.isArray(n.keys) && Array.isArray(n.
  * place, remove, edit and create resolve once the change has been handed over, with a text when
  * something is wrong with what he gave: then nothing was sent and nothing was said.
  */
-export function createCalendarChanges({ store, waiting, files, setStatus, who, ask, dropWaiting, onChange, reopen = () => true, now = () => new Date() }) {
+export function createCalendarChanges({ store, waiting, files, setStatus, who, ask, dropWaiting, onChange, reopen = () => true, breaksOf = () => null, now = () => new Date() }) {
   const today = () => todayTallinn(now());
 
   // ---------- the marks in the day file ----------
@@ -367,14 +371,14 @@ export function createCalendarChanges({ store, waiting, files, setStatus, who, a
 
   /**
    * Takes an action back in Google. `text`: what the line says about it. `entry`: its planned block, if
-   * it has one; `skip`: the action was its skip; `tick`: his unsaved mark from before the action.
+   * it has one; `skip`: the action was its skip; `wasDone`: it was its Done; `tick`: his unsaved mark from before the action.
    */
-  function takeBack(id, { text, name, days, entry, skip = false, tick, moot }) {
+  function takeBack(id, { text, name, days, entry, skip = false, wasDone = false, tick, moot }) {
     const held = undoOf(id);
     const note = entry ? noteOf(entry, { held, skip }) : null;
     if (note) {
       keepNote(held, note);
-      if (skip) { dropSkips((_, by) => by === id); lift(entry, 'skipped'); } else unlift(entry);
+      if (skip) { dropSkips((_, by) => by === id); lift(entry, 'skipped'); } else if (wasDone) lift(entry, 'done'); else unlift(entry);
     }
     if (note?.item) {
       dropTick(entry.day, entry.block);
@@ -390,22 +394,40 @@ export function createCalendarChanges({ store, waiting, files, setStatus, who, a
     onChange();
   }
 
+  const others = ({ blocks = [], back = [] } = {}) => blocks.length + back.length;
+  /** `no room for Essay`, or how many, of the blocks that a rest takes out of the day; '' for none. */
+  function noRoom({ out = [] } = {}) {
+    if (out.length !== 1) return out.length ? `no room for ${out.length}` : '';
+    const [day, id] = out[0].block.split('/');
+    const item = inFile(day, id);
+    return `no room for ${item ? shortTitle(splitItem(item).title.replace(/\s+·\s+\d+×25$/, '')) : '1'}`;
+  }
+  /** What the line says after his own change: how many others moved with it, and what it breaks. `onTop`: what it lies on, for when that was not worked out. */
+  function withRest(id, onTop = []) {
+    const n = others(store.restOf(id) ?? {});
+    const wrong = breaksOf(id) ?? onTop.map((name) => `on top of ${name}`);
+    const under = wrong.filter((text) => text.startsWith('on top of '));
+    const said = [...wrong.filter((text) => !under.includes(text)), ...(under.length ? [`on top of ${under.map((text) => text.slice(10)).join(' and ')}`] : [])];
+    return [n && `${n} ${n === 1 ? 'other' : 'others'} moved`, noRoom(store.restOf(id) ?? undefined), ...said].filter(Boolean).map((text) => `, ${text}`).join('');
+  }
+
   // One change: out, said, and with a way back. `undone`: the line after Undo. `entry`, for a planned
   // block: what the phone has of it is cleared, and comes back when Google refuses. `lifts`: the mark in
   // the file that does not count any more.
-  function send(action, { text: said, undone, name, days, entry, skip = false, lifts }) {
+  function send(action, { text: own, undone, name, days, entry, skip = false, lifts, onTop, onUndo }) {
     const before = entry ? noteOf(entry) : null;
     if (entry) clearWaiting(entry);
     if (lifts) lift(entry, lifts);
     const mail = typeof action.mail === 'function' ? action.mail() : action.mail;
-    const text = mail ? `${said}, guests get an email` : said;
     const { id, done } = store.change({ ...action, mail, name }); // the name is for a refusal that comes days later
+    const said = ['create', 'move', 'done'].includes(action.kind) ? own + withRest(id, onTop) : own;
+    const text = mail ? `${said}, guests get an email` : said;
     const note = before && { ...before, held: undoOf(id), wrote: skip ? [SKIP_BY_SERVICE] : [] };
     keepNote(id, note);
     if (skip) storeSkips({ ...loadSkips(), ...Object.fromEntries(note.keys.map((key) => [key, id])) });
     let refused = false;
     let takenBack = false;
-    const undo = () => { takenBack = true; if (!refused) takeBack(id, { text: undone, name, days, entry, skip, tick: note?.tick, moot: () => refused }); };
+    const undo = () => { takenBack = true; onUndo?.(); if (!refused) takeBack(id, { text: undone, name, days, entry, skip, wasDone: action.kind === 'done', tick: note?.tick, moot: () => refused }); };
     setStatus(text, 'ok', { undo });
     follow(done, {
       way: id, text, name, asked: action.kind, days, undo,
@@ -499,7 +521,7 @@ export function createCalendarChanges({ store, waiting, files, setStatus, who, a
     // Moved in its day, it is still to come, whatever the file says until it is read again.
     const state = dayOf(times.start) === entry.day ? entry.block?.state : 'open';
     send(action, {
-      text: sayPlace(entry, action, asks && !all) + allOf(action) + (onTop.length ? `, on top of ${onTop.join(' and ')}` : ''), undone: `${nameOf(entry)} is back as it was`, name: nameOf(entry),
+      text: sayPlace(entry, action, asks && !all) + allOf(action), onTop, undone: `${nameOf(entry)} is back as it was`, name: nameOf(entry),
       days: [...new Set([entry.day, dayOf(times.start)])], entry, lifts: state === 'open' ? undefined : state,
     });
     return undefined;
@@ -611,8 +633,55 @@ export function createCalendarChanges({ store, waiting, files, setStatus, who, a
     return undefined;
   }
 
+  /** Whether Google can be told of it; else a Done is only a tick. */
+  const canEnd = ({ event, copy }) => store.signedIn && store.can('done') && !!event && !copy;
+
+  /**
+   * He is done with a planned block: it ends `at` this time, HH:MM, and the rest of the day counts from there.
+   * `began`: when he got to it (beganOf in lib/done.mjs), or null.
+   */
+  function end(entry, { at, began = null }) {
+    const { day, block } = entry;
+    const name = nameOf(entry);
+    if (canEnd(entry)) {
+      if (keysOf(entry).some((key) => store.marks().get(key)?.state === 'done')) return undefined; // tapped twice
+      const about = { ended: `${day}T${at}`, ...(began && began <= at ? { began: `${day}T${began}` } : {}) };
+      send({ kind: 'done', ...named(entry.event), calendar: 'schedule', ...about }, { text: `${name} done`, undone: `${name} is back as it was`, name, days: [day], entry });
+      return undefined;
+    }
+    if (!block) return SAY.noLine(name);
+    const old = files.ticks(day)[block.id] ?? block;
+    mark(day, block, 'done');
+    setStatus(store.signedIn ? `${name} done` : SAY.doneHere(name), 'ok', { undo() { mark(day, block, old.state, old.reason); onChange(); } });
+    onChange();
+    return undefined;
+  }
+
+  /** His workout runs longer than planned: it ends `at` this time and the rest moves. `onUndo`: he did not want that. */
+  function goOn(entry, at, onUndo) {
+    const { event, day } = entry;
+    const name = nameOf(entry);
+    const action = { kind: 'move', ...named(event), start: event.start, end: `${day}T${at}`, goOn: true, mail: false, ...(event.repeats ? { scope: 'one' } : {}) };
+    send(action, { text: `${name} goes on until ${at}`, undone: `${name} is back as it was`, name, days: [day], entry, onUndo });
+  }
+
+  /** Puts the rest of this day in order as it stands now; gives a text when there is nothing to do, or no way. */
+  function repair(day, said) {
+    if (!store.signedIn) return SAY.signInHere;
+    // Without the day nothing is known to be in order.
+    if (!files.parsed(day) || !store.events(day, day)) return SAY.dayUnknown;
+    const action = { kind: 'repair', calendar: 'schedule', days: [day] };
+    const rest = store.preview(action);
+    if (!rest) return FITS;
+    const n = others(rest);
+    const text = ['The day is in order', n && `${n} moved`, noRoom(rest)].filter(Boolean).join(', ');
+    send(action, { text, undone: 'The day is back as it was', name: 'The day', days: [day] });
+    said?.(text);
+    return undefined;
+  }
+
   return {
-    place, wrongDay, remove, edit, create, reason, undoSkip,
+    place, wrongDay, remove, edit, create, end, canEnd, goOn, repair, reason, undoSkip,
     /** For signing out: what was written down about his changes goes. */
     clear() {
       for (const { day, item, held } of Object.values(loadNotes())) if (item && held && files.ticks(day)[item.id]?.held === held) dropTick(day, item);

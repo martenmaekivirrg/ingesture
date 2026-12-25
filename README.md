@@ -8,6 +8,8 @@ A small installable web app for capturing a thought (typed, or dictated with the
 
 The app opens on **your day**: what is on now or next, then the plan. Tap a block to move it to a free time or to tomorrow, skip it, or say you did it; hold it to drag it to another time. A workout opens with its log. Every block counts as done once it has ended, and only a skipped one is crossed out. What the plan moved to another day or could not place sits behind one line under the day. Changes save by themselves, with an Undo.
 
+When you move a block, add an event or tap "… done", the rest of the day is worked out again at once: the other blocks make room or move up, and one Undo takes all of it back. Calendar events and evening routines keep their times. A block without room is never skipped by itself: the app asks what to do with it. This needs the Google sign-in below.
+
 The box at the bottom opens the **chat**. Write what is on your mind, and a scheduled Claude run in the vault repository turns it into calendar events and tasks; ask a question, and the answer comes from your notes. Turn on **Ingest** to put the text, a photo or a file into the vault instead. Planning needs that routine and your own Google OAuth client; it does nothing without them.
 
 The half-filled circle beside the date has five colour themes and the settings.

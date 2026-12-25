@@ -31,7 +31,7 @@ const CALENDARS = [
 const OF_A_CHANGE = ['changed', 'gone', 'series', 'refused', 'bad'];
 
 const { sign, jwks } = await makeKeys();
-const SIGNED = await sign();
+const SIGNED = await sign({ exp: NOW / 1000 + 86400 }); // good for as long as a test lets the time pass
 
 // ---------- events, from the short way to Google's ----------
 
@@ -112,7 +112,8 @@ function answerContents(request, files, puts) {
  * block is in Schedule, another one in his own calendar. Events with the same block are its pieces, in
  * their order. The days of one repeating event are named `<series>_<anything>`.
  * `calendars`: `{ id, title, color, canEdit, schedule }`. `files`: `{ path: text }` in the vault; it is
- * kept up to date, with what the app writes and what the service writes.
+ * kept up to date, with what the app writes and what the service writes. `can`: what else the service says it
+ * can do ('rest', 'done'); without it, it is an older one. `now`: its clock, for a test that lets the time pass.
  *
  * Gives:
  * - `sent`: the changes and undos that arrived, as the app sent them. `asked`: every request, `{ path, body }`.
@@ -126,7 +127,7 @@ function answerContents(request, files, puts) {
  * - `await outside(id, fields)`: he changes the event in Google itself, or the planner does (`block`: its new
  *   label); `{ gone: true }` deletes it.
  */
-export async function pretendService(page, { events = [], calendars = CALENDARS, files = {}, signedIn = true } = {}) {
+export async function pretendService(page, { events = [], calendars = CALENDARS, files = {}, signedIn = true, can = [], now: clock = () => NOW } = {}) {
   const sent = [];
   const asked = [];
   const puts = [];
@@ -229,8 +230,9 @@ export async function pretendService(page, { events = [], calendars = CALENDARS,
     if (no) return [no.kind === 'signedOut' ? 401 : 409, no];
     const res = await handle(new Request(`${PROJECT}/functions/v1/ingesture-calendar/${path}`, {
       method: 'POST', headers: { Origin: APP, Authorization: authorization === `Bearer ${TOKEN}` ? `Bearer ${SIGNED}` : '' }, body: JSON.stringify(body),
-    }), env, { fetchFn, keep, now: () => NOW });
-    return [res.status, await res.json()];
+    }), env, { fetchFn, keep, now: clock });
+    const json = await res.json();
+    return [res.status, path === 'read' && json.ok ? { ...json, can } : json];
   }
 
   const wait = (ms) => new Promise((done) => {

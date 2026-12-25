@@ -4,7 +4,7 @@
 
 import { getFile, putFile } from './lib/github.mjs';
 import { utf8ToBase64 } from './lib/capture.mjs';
-import { parseDay, applyTicks, addDays, dayPath, setEvening, cleanNote } from './lib/schedule.mjs';
+import { parseDay, applyTicks, addDays, dayPath, setEvening, cleanNote, todayTallinn } from './lib/schedule.mjs';
 import { isoWeek, weekDays, weekPlanPath, parseWeekPlan } from './lib/week.mjs';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -104,10 +104,11 @@ export function createDayFiles({ getSettings, fetchFn, setStatus, onChange }) {
 
   // A mark is kept only while it differs from the file. While one for the same block is being saved
   // nobody knows yet what the file will say, so then it is always kept: the next save writes it, or
-  // finds it there.
+  // finds it there. 'left': he leaves out a block that has no place.
   function storeTick(d, item, state, reason, held) {
     const ticks = loadTicks(d);
-    const same = state === item.state && (state !== 'skipped' || (reason ?? '') === (item.reason ?? ''));
+    const same = (state === item.state && (state !== 'skipped' || (reason ?? '') === (item.reason ?? '')))
+      || (isAside(state) && item.state === 'open'); // the file is about to say so itself
     if (same && !(saving?.d === d && saving.ids.includes(item.id))) delete ticks[item.id];
     else {
       const mark = { state: isAside(state) ? 'open' : state }; // the planner's own mark is not the app's to write
@@ -233,7 +234,10 @@ export function createDayFiles({ getSettings, fetchFn, setStatus, onChange }) {
     const byId = new Map(parseDay(text).items.map((i) => [i.id, i]));
     for (const [id, t] of Object.entries(ticks)) {
       const item = byId.get(id);
-      if (item && item.state === t.state && (t.state !== 'skipped' || (t.reason ?? '') === (item.reason ?? ''))) delete ticks[id];
+      if (item && t.state === 'left') {
+        if (item.left) delete ticks[id];
+        else if (item.state === 'unplaced' && !t.held) scheduleSave(d); // now the file says that it has no place
+      } else if (item && item.state === t.state && (t.state !== 'skipped' || (t.reason ?? '') === (item.reason ?? ''))) delete ticks[id];
     }
     storeTicks(d, ticks);
     const ev = pendingEvening(d);
@@ -242,9 +246,19 @@ export function createDayFiles({ getSettings, fetchFn, setStatus, onChange }) {
 
   // ---------- saving ----------
 
-  const again = new Set(); // days asked for during a save: saved right after it
-  async function save(d) {
-    if (saving) { again.add(d); return; }
+  let line = Promise.resolve(); // one save after the other
+  const queued = new Map(); // day → its save that has not begun: that one will hold what he changes until then
+  /** Ends when a save that holds what is on this phone now has ended, whether it went well or not. */
+  function save(d) {
+    if (!queued.has(d)) {
+      const mine = line.then(() => { queued.delete(d); return saveNow(d); });
+      queued.set(d, mine);
+      line = mine.catch(() => {});
+    }
+    return queued.get(d);
+  }
+
+  async function saveNow(d) {
     const ticks = Object.fromEntries(Object.entries(loadTicks(d)).filter(([, t]) => !t.held));
     const ev = pendingEvening(d);
     if (!Object.keys(ticks).length && !ev) return;
@@ -259,6 +273,7 @@ export function createDayFiles({ getSettings, fetchFn, setStatus, onChange }) {
         if (!got.ok) { reportSaveError(got); return; }
         const ticked = applyTicks(got.text, ticks);
         const { missing } = ticked;
+        const early = d < todayTallinn(new Date()) ? [] : ticked.early; // these wait for the file, as long as the day lasts
         const text = ev ? setEvening(ticked.text, ev) : ticked.text;
         let put = { ok: true };
         if (text !== got.text) {
@@ -270,13 +285,13 @@ export function createDayFiles({ getSettings, fetchFn, setStatus, onChange }) {
           // Clear only what was saved: a tap made during the save stays unsaved.
           const now = loadTicks(d);
           for (const [id, t] of Object.entries(ticks)) {
-            if (JSON.stringify(now[id]) === JSON.stringify(t)) delete now[id];
+            if (!early.includes(id) && JSON.stringify(now[id]) === JSON.stringify(t)) delete now[id];
           }
           storeTicks(d, now);
           if (JSON.stringify(pendingEvening(d)) === JSON.stringify(ev)) writeEvening(d, null);
           loaded.set(d, text);
           if (missing.length) setStatus(COPY.changed + missing.map((id) => titles.get(id) ?? id).join(', '));
-          else setStatus(COPY.saved, 'ok');
+          else if (text !== got.text || !early.length) setStatus(COPY.saved, 'ok');
           onChange();
           return;
         }
@@ -286,8 +301,6 @@ export function createDayFiles({ getSettings, fetchFn, setStatus, onChange }) {
     } finally {
       saving = null;
       saves += 1;
-      for (const one of again) scheduleSave(one);
-      again.clear();
     }
   }
 

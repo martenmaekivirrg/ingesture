@@ -30,7 +30,7 @@ test('what the service refuses is told as it is', async () => {
 test('signed out: nothing is sent', async () => {
   let sent = 0;
   const calendar = createCalendar({ login: login({ ok: false, kind: 'signedOut' }), fetchFn: async () => { sent += 1; } });
-  assert.deepEqual(await calendar.change({}), { ok: false, kind: 'signedOut' });
+  assert.deepEqual(await calendar.change({}), { ok: false, kind: 'signedOut', unsent: true });
   assert.equal(sent, 0);
 });
 
@@ -40,7 +40,7 @@ test('a login that is not taken is renewed once', async () => {
   assert.equal((await calendar.change({})).ok, true);
   assert.deepEqual(seen, ['Bearer t1', 'Bearer t2']);
   const never = createCalendar({ login: login(), fetchFn: async () => json(401, { code: 401, message: 'Invalid JWT' }) });
-  assert.deepEqual(await never.change({}), { ok: false, kind: 'signedOut' });
+  assert.deepEqual(await never.change({}), { ok: false, kind: 'signedOut', unsent: true });
 });
 
 test('no connection, or an answer that is not the service\'s, is no answer', async () => {
@@ -50,6 +50,18 @@ test('no connection, or an answer that is not the service\'s, is no answer', asy
     const odd = createCalendar({ login: login(), fetchFn: async () => res });
     assert.deepEqual(await odd.change({}), { ok: false, kind: 'service' });
   }
+});
+
+test('only a phone that knows it is offline says that nothing went out', async (t) => {
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  t.after(() => Object.defineProperty(globalThis, 'navigator', had));
+  const phone = { onLine: false };
+  Object.defineProperty(globalThis, 'navigator', { value: phone, configurable: true });
+  const calendar = createCalendar({ login: login(), fetchFn: async () => { phone.after?.(); throw new TypeError('network'); } });
+  assert.deepEqual(await calendar.change({}), { ok: false, kind: 'network', unsent: true });
+  phone.after = () => { phone.onLine = true; }; // it came back meanwhile: the request may have gone out
+  assert.deepEqual(await calendar.change({}), { ok: false, kind: 'network' });
+  assert.deepEqual(await calendar.change({}), { ok: false, kind: 'network' });
 });
 
 test('each action has its own number', () => {

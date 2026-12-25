@@ -11,7 +11,9 @@ import { createLogin } from './lib/calendar-login.mjs';
 import { createCalendar } from './lib/calendar-api.mjs';
 import { createWaiting } from './lib/calendar-queue.mjs';
 import { addDays, todayTallinn } from './lib/schedule.mjs';
-import { routeOf, boxLabel } from './lib/talk.mjs';
+import { tallinnIso } from './lib/capture.mjs';
+import { FITS, SAY } from './calendar-changes.mjs';
+import { isReorganize, routeOf, boxLabel } from './lib/talk.mjs';
 import { resizeToJpegB64 } from './lib/image.mjs';
 import { coalesce } from './lib/sender.mjs';
 import { originalExt, tooLarge, isImage } from './lib/fileupload.mjs';
@@ -189,6 +191,7 @@ function readList(key) { try { const l = JSON.parse(localStorage.getItem(key)); 
 function writeList(key, list) { try { localStorage.setItem(key, JSON.stringify(list.slice(-KEEP))); } catch { /* private mode: this session only */ } }
 const CAPTURES = 'ingesture.captures';
 const OUTBOX = 'ingesture.outbox'; // requests GitHub has not listed yet
+const REORGANIZED = 'ingesture.reorganized'; // done on the phone at once, so no file holds them
 const remember = (key, item, text) => writeList(key, [...readList(key), { id: item.id, stem: item.stem, text, sent: false }]);
 function markSent(uploaded) {
   for (const key of [CAPTURES, OUTBOX]) {
@@ -213,7 +216,7 @@ function onRequests(list) {
 }
 
 function drawTalk() {
-  talk.draw({ requests, questions: askTab.list(), captures: readList(CAPTURES), outbox: readList(OUTBOX) }, { mine: mine?.stem, open: shell.open === 'chat' && !document.hidden, whole: read.requests && read.answers });
+  talk.draw({ requests, questions: askTab.list(), captures: readList(CAPTURES), outbox: readList(OUTBOX), reorganized: readList(REORGANIZED) }, { mine: mine?.stem, open: shell.open === 'chat' && !document.hidden, whole: read.requests && read.answers });
   drawBox();
 }
 function drawBox() {
@@ -425,6 +428,19 @@ async function deliver(text, kind) {
   talk.toEnd();
 }
 
+/** "Reorganize my day", and nothing more: done at once, and it stays in the chat with what came of it. */
+function reorganize(text) {
+  let reply;
+  const wrong = scheduleTab.reorganize((said) => { reply = said; });
+  if (wrong === SAY.dayUnknown) return false; // the planner reads the day itself
+  if (wrong) setStatus(wrong, wrong === FITS ? 'ok' : 'error');
+  const stem = tallinnIso(new Date()).slice(0, 19).replace('T', '-').replaceAll(':', '');
+  writeList(REORGANIZED, [...readList(REORGANIZED), { id: String(Date.now()), stem, text, reply: wrong ?? reply }]);
+  shell.close();
+  drawTalk();
+  return true;
+}
+
 async function send() {
   if (ingest) { await capture(); return; }
   const text = el.text.value.trim();
@@ -434,6 +450,7 @@ async function send() {
   el.text.value = '';
   intent = null;
   changed();
+  if (isReorganize(text) && calendarStore.can('rest') && reorganize(text)) { unpark(); return; }
   try {
     await deliver(text, kind);
     unpark();
@@ -542,6 +559,7 @@ const scheduleTab = createScheduleTab({
   setStatus, dropUndo, enqueueRequest, onRequests,
   store: calendarStore, waiting: calendarWaiting,
   onDraw: () => drawBox(),
+  onApply: () => shell.close(),
 });
 
 // A request for the planner, from the chat, from a button in the day, or from the notes to check.
@@ -580,6 +598,7 @@ const shell = createShell({
   },
 });
 scheduleTab.sync = shell.sync;
+calendarStore.useRepair(scheduleTab.rest, scheduleTab.readyFor);
 
 el.box.addEventListener('click', () => {
   const asked = el.box.dataset.calls === 'true';

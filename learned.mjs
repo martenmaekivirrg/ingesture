@@ -5,7 +5,7 @@
 
 import { getFile } from './lib/github.mjs';
 import { parsePreferences, parseQuestions, whyRequest, removeRequest } from './lib/preferences.mjs';
-import { parseSuggestions, suggestionRequest } from './lib/suggestions.mjs';
+import { editStart, parseSuggestions, shownText, suggestionRequest } from './lib/suggestions.mjs';
 
 const PREFERENCES_PATH = 'schedule/preferences.md';
 const QUESTIONS_PATH = 'schedule/questions.md';
@@ -21,13 +21,13 @@ function doneIds() {
   } catch { return []; }
 }
 
-const HEADINGS = { moved: 'Why did you move this?', removed: 'Why did you remove this?', skipped: 'You keep skipping this. Why?' };
+const HEADINGS = { moved: 'Why did you move this?', removed: 'Why did you remove this?', skipped: 'You keep skipping this. Why?', times: 'A question about your times', 'free-time': 'You often take the time off. Why?' };
 
 // A question keeps its text with its id, so a reused number is not taken for an old answer.
 const keyOf = (id, text) => `${id} ${text}`;
 const remember = (key) => localStorage.setItem(DONE_KEY, JSON.stringify([...doneIds().filter((k) => k !== key), key].slice(-DONE_MAX)));
 
-export function createLearned({ root, getSettings, fetchFn, send, setStatus, onChange }) {
+export function createLearned({ root, getSettings, fetchFn, send, setStatus, onChange, onApply }) {
   const q = (s) => root.querySelector(s);
   const el = {
     why: q('#why'), heading: q('#why-heading'), text: q('#why-text'), form: q('#why-form'),
@@ -35,6 +35,7 @@ export function createLearned({ root, getSettings, fetchFn, send, setStatus, onC
     rules: q('#rules'), summary: q('#rules summary'), list: q('#rule-list'),
     card: q('#suggestion'), cardText: q('#suggestion-text'), cardForm: q('#suggestion-form'),
     cardAnswer: q('#suggestion-answer'), cardSend: q('#suggestion-send'),
+    cardNote: q('#suggestion-note'), cardChange: q('#suggestion-change'), cardOld: q('#suggestion-old'), cardNew: q('#suggestion-new'),
     cardNo: q('#suggestion-no'), cardEdit: q('#suggestion-edit'), cardYes: q('#suggestion-yes'),
   };
   let rules = [];
@@ -78,6 +79,14 @@ export function createLearned({ root, getSettings, fetchFn, send, setStatus, onC
     if (!suggestion) return;
     const editing = editKey === keyOf(suggestion.id, suggestion.text);
     el.cardText.textContent = suggestion.text;
+    const { target = '', old = '', new: next } = suggestion;
+    el.cardNote.textContent = target.split('/').pop().replace(/\.md$/, '');
+    el.cardNote.hidden = !el.cardNote.textContent;
+    el.cardOld.textContent = shownText(old);
+    el.cardNew.textContent = next === '' ? '(removed)' : shownText(next);
+    el.cardOld.parentElement.hidden = !old; // something new has nothing before it
+    el.cardNew.parentElement.hidden = next === undefined;
+    el.cardChange.hidden = !old && next === undefined;
     el.cardForm.hidden = !editing;
     el.cardYes.hidden = editing; // while editing, Send is the way to say yes
     el.cardEdit.setAttribute('aria-expanded', String(editing));
@@ -152,12 +161,16 @@ export function createLearned({ root, getSettings, fetchFn, send, setStatus, onC
     deliver(whyRequest(shown, answer), keyOf(shown.id, shown.text));
   });
   el.cardNo.addEventListener('click', () => decide('no'));
-  el.cardYes.addEventListener('click', () => decide('yes'));
+  el.cardYes.addEventListener('click', () => {
+    if (!card || sending) return;
+    decide('yes');
+    onApply();
+  });
   el.cardEdit.addEventListener('click', () => {
     if (!card || sending) return;
     const key = keyOf(card.id, card.text);
     editKey = editKey === key ? null : key;
-    if (editKey) el.cardAnswer.value = card.text;
+    if (editKey) el.cardAnswer.value = editStart(card);
     render();
     if (editKey) el.cardAnswer.focus();
   });

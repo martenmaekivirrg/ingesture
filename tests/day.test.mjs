@@ -126,3 +126,13 @@ test('the times of a new event: only an end that followed the start goes past mi
   assert.deepEqual(eventTimes(day, { start: '23:30', end: '00:30' }), { start: '2026-12-31T23:30', end: '2026-12-31T00:30' });
   assert.deepEqual(eventTimes(day, { start: '22:00', end: '00:00' }), { start: '2026-12-31T22:00', end: '2027-01-01T00:00' });
 });
+
+test('what matters, as the planner ordered it: blocks or goals, three at most, without the done ones', () => {
+  const goals = [{ id: 't1', text: 'Feedback · due 2026-12-10', goal: 'Cambridge', state: 'open' }, { id: 't2', text: 'Lecture', goal: 'CS50', state: 'open' }];
+  const blocks = [b('e1', '10:00', '11:00', 'done', 'Run'), { ...b('e2', '18:00', '19:00', 'open', 'Essay (2×25)'), goal: 'Cambridge' }, b('e3', '19:00', '19:30', 'unplaced', 'Math'), b('e4', '20:00', '21:00', 'open', 'Read')];
+  assert.deepEqual(matters(goals, blocks, ['e1', 'e3', 't1', 'e2', 'e4']), [
+    { id: 'e3', text: 'Math', when: '' }, { id: 't1', text: 'Feedback', when: '18:00' }, { id: 'e2', text: 'Essay', when: '18:00' },
+  ]);
+  assert.deepEqual(matters(goals, blocks, ['t2']), [{ id: 't2', text: 'Lecture', when: '' }]);
+  assert.deepEqual(matters(goals, blocks, []).map((m) => m.id), ['t1']); // no section: as before
+});

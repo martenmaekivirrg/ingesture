@@ -77,15 +77,25 @@ test('the same number twice is one change, with the same answer', async () => {
 });
 
 test('when the answer was lost after Google changed, the retry says done', async () => {
-  let lost = false;
-  const w = setup({ loseReply: (c) => c.to === 'www' && c.method === 'PATCH' && !lost && (lost = true) });
-  assert.equal((await w.change(1)).ok, false);
+  // Lost, and the look at the event that follows fails as well.
+  let lost = 0;
+  const w = setup({
+    loseReply: (c) => c.to === 'www' && c.method === 'PATCH' && !lost && (lost = 1),
+    fail: (c) => (c.events && c.method === 'GET' && lost === 1 && (lost = 2) ? 500 : null),
+  });
+  assert.equal((await w.change(1)).kind, 'google');
   const r = await w.change(1);
   assert.equal(r.ok, true);
   assert.equal(w.writes().length, 1);
   assert.equal(w.rows.get(uuid(1)).state, 'done');
   assert.equal((await w.undo(2, 1)).ok, true); // and it can still be undone
   assert.equal(w.event('gym').start.dateTime, EVENT.start.dateTime);
+});
+
+test('when only the answer was lost, a look at the event says it was made', async () => {
+  const w = setup({ loseReply: (c) => c.to === 'www' && c.method === 'PATCH' });
+  assert.equal((await w.change(1)).ok, true);
+  assert.equal(w.writes().length, 1);
 });
 
 test('when Google was never reached, the retry makes the change', async () => {
@@ -208,9 +218,12 @@ test('an all-day event moved to a time comes back as all day', async () => {
 const CREATE = { kind: 'create', event: undefined, etag: undefined, title: 'Test' };
 
 test('a new event is made once, also when the answer was lost', async () => {
-  let lost = false;
-  const w = setup({ loseReply: (c) => c.to === 'www' && c.method === 'POST' && !lost && (lost = true) });
-  assert.equal((await w.change(1, CREATE)).ok, false);
+  let lost = 0;
+  const w = setup({
+    loseReply: (c) => c.to === 'www' && c.method === 'POST' && !lost && (lost = 1),
+    fail: (c) => (c.events && c.method === 'GET' && lost === 1 && (lost = 2) ? 500 : null),
+  });
+  assert.equal((await w.change(1, CREATE)).kind, 'google');
   const r = await w.change(1, CREATE);
   assert.equal(r.ok, true);
   assert.equal(r.event.title, 'Test');
